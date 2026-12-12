@@ -252,6 +252,7 @@ namespace Prism
             if (smbus == null || !context.IsAdmin || !PawnSmbus.IsInstalled()) yield break;
             string module = Path.Combine(context.BaseDir, "SmbusPIIX4.bin");
             if (!File.Exists(module)) module = Path.Combine(context.BaseDir, @"..\modules\SmbusPIIX4.bin");
+            if (!File.Exists(module)) module = Embedded.PathFor("SmbusPIIX4.bin") ?? module; // built-in copy
             RamFury ram = RamFury.Open(module);
             if (ram != null) yield return new Device(entry, entry.Id, ram);
         }
