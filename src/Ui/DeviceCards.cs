@@ -19,7 +19,7 @@ namespace Prism
 
         sealed class DeviceCardData
         {
-            public string Group, Name, Type, Status, Detail;
+            public string Group, Name, Type, Status, Detail, LinkText, LinkUrl;
             public CardState State;
             public IDevice Device;
             public DeviceEntry Entry;
@@ -127,6 +127,21 @@ namespace Prism
                 });
             }
 
+            // Kingston FURY memory is controlled through the PawnIO driver. Without it the memory
+            // would simply never show up, so say what is missing and where to get it.
+            bool kingston = false;
+            foreach (var item in lastScan)
+                if (item.Category == "Memory" && item.Name.IndexOf("Kingston", StringComparison.OrdinalIgnoreCase) >= 0) kingston = true;
+            if (kingston && !PawnSmbus.IsInstalled())
+            {
+                deviceCards.Insert(0, new DeviceCardData
+                {
+                    Group = "Required driver", Name = "PawnIO driver", Type = "Driver", Status = "Not installed", State = CardState.Error,
+                    Detail = "Kingston FURY memory needs the signed PawnIO driver. Install it, then press Auto Detect.",
+                    LinkText = "Get PawnIO (pawnio.eu)", LinkUrl = "https://pawnio.eu/"
+                });
+            }
+
             string warning = "";
             if (errors.ContainsKey("Effect")) warning = errors["Effect"];
             else if (errors.Count > 0) warning = "One or more devices need attention. See Device errors below.";
@@ -210,7 +225,8 @@ namespace Prism
             bool canSetLeds = leds != null && !leds.FixedLedCounts;
             bool canSync = data.Device is ITimedHardwareEffect;
             bool canExclude = data.Entry != null;
-            if (experimental || canSetLeds || canSync || canExclude)
+            bool hasLink = !string.IsNullOrEmpty(data.LinkUrl);
+            if (experimental || canSetLeds || canSync || canExclude || hasLink)
             {
                 var actions = new LumosButton { Text = "⋯", AccessibleName = "Actions for " + data.Name, Size = new Size(Dpi.S(38), Dpi.S(34)), Anchor = AnchorStyles.Right, Margin = Padding.Empty };
                 // WinForms still uses the dropdown after Closed while dispatching an item click.
@@ -223,6 +239,15 @@ namespace Prism
                     if (experimental)
                         menu.Items.Add(settings.EnabledExperimental.Contains(data.Entry.Id) ? "Disable experimental device" : "Enable experimental device", null, delegate { ToggleExperimental(data.Entry); });
                     if (canExclude) menu.Items.Add("Exclude from Lumos", null, delegate { ToggleExcluded(data.Entry); });
+                }
+                if (hasLink)
+                {
+                    string url = data.LinkUrl;
+                    menu.Items.Add(data.LinkText, null, delegate
+                    {
+                        try { System.Diagnostics.Process.Start(url); }
+                        catch (Exception ex) { MessageBox.Show("Could not open " + url + ": " + ex.Message, "Lumos"); }
+                    });
                 }
                 if (canSetLeds) menu.Items.Add("LED counts…", null, delegate { EditLedCounts(leds); });
                 if (canSync) menu.Items.Add("Sync with wave…", null, delegate { EditSyncOffset(data.Device); });
