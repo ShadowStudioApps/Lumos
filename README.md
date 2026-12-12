@@ -35,7 +35,7 @@ From PowerShell in the repository root, with Lumos closed, run
 .\bin\Lumos.exe
 ~~~
 
-The build uses the Windows compiler at `%WINDIR%\Microsoft.NET\Framework64\v4.0.30319\csc.exe` and C# 5. No NuGet restore is needed. Keep `devices.json` and `SmbusPIIX4.bin` beside `Lumos.exe`.
+The build uses the Windows compiler at `%WINDIR%\Microsoft.NET\Framework64\v4.0.30319\csc.exe` and C# 5. No NuGet restore is needed. `devices.json` and the signed `SmbusPIIX4.bin` module are built into `Lumos.exe`, so it runs on its own. Copies placed beside the exe take priority, which lets you edit `devices.json`.
 
 To replace a running build, run the following command from the repository root and approve the Windows elevation prompt. The script stops Lumos and legacy Prism processes, builds Lumos, runs DetectCheck and relaunches the app.
 
