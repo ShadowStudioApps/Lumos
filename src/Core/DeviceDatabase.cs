@@ -76,11 +76,13 @@ namespace Prism
         {
             var byId = new Dictionary<string, DeviceEntry>(StringComparer.OrdinalIgnoreCase);
             var order = new List<string>();
-            foreach (string file in new[] { ShippedFile, UserFile })
+            // The copy beside Lumos.exe wins; otherwise the one built into the exe is used.
+            string shipped = Embedded.PathFor("devices.json");
+            foreach (string file in new[] { shipped, UserFile })
             {
-                if (!File.Exists(file))
+                if (file == null || !File.Exists(file))
                 {
-                    if (file == ShippedFile) problems.Add("devices.json not found next to Lumos.exe");
+                    if (file == shipped) problems.Add("devices.json not found next to Lumos.exe and not built in");
                     continue;
                 }
                 try
