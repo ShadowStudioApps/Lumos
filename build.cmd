@@ -17,7 +17,7 @@ set "SOURCES=src\App\*.cs src\Ui\*.cs src\Core\*.cs src\Hardware\*.cs src\Effect
 if /i "%~1"=="test" goto test
 if not exist "%OUT%\obj" mkdir "%OUT%\obj"
 rem Keep the managed assembly name Prism for existing plugin DLLs.
-"%CSC%" /nologo /optimize+ /platform:x64 /target:winexe /win32manifest:app.manifest /win32icon:assets\lumos.ico /resource:assets\branding\shadow-studio-logo.png,Lumos.ShadowStudio.png /r:System.Management.dll /r:System.Web.Extensions.dll %PROFILE% /out:"%OUT%\obj\Prism.exe" %SOURCES% || exit /b 1
+"%CSC%" /nologo /optimize+ /platform:x64 /target:winexe /win32manifest:app.manifest /win32icon:assets\lumos.ico /resource:assets\branding\shadow-studio-logo.png,Lumos.ShadowStudio.png /resource:devices.json,Lumos.devices.json /resource:modules\SmbusPIIX4.bin,Lumos.SmbusPIIX4.bin /r:System.Management.dll /r:System.Web.Extensions.dll %PROFILE% /out:"%OUT%\obj\Prism.exe" %SOURCES% || exit /b 1
 copy /y modules\SmbusPIIX4.bin "%OUT%\SmbusPIIX4.bin" >nul || exit /b 1
 copy /y devices.json "%OUT%\devices.json" >nul || exit /b 1
 copy /b /y "%OUT%\obj\Prism.exe" "%OUT%\%APP%" >nul || exit /b 1
