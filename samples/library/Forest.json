@@ -1,0 +1,14 @@
+{
+  "id": "bad194e6-1ab8-4c57-b496-c12d2c5755c1",
+  "name": "Forest",
+  "type": "gradient",
+  "colors": [
+    "#0B6623",
+    "#2ECC71",
+    "#A3E635"
+  ],
+  "direction": "forward",
+  "size": 0.75,
+  "speedFactor": 0.8,
+  "usesPickedColor": false
+}

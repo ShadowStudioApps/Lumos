@@ -1,0 +1,62 @@
+{
+  "version": 1,
+  "devices": [
+    {
+      "id": "gigabyte-fusion2-it5711",
+      "name": "Gigabyte RGB Fusion 2 (IT5711)",
+      "category": "motherboard",
+      "driver": "gigabyte-fusion2-usb",
+      "match": { "hid": { "vid": "048D", "pid": "5711", "usagePage": "FF89", "usage": "CC" } },
+      "status": "verified"
+    },
+    {
+      "id": "gigabyte-fusion2-it5702",
+      "name": "Gigabyte RGB Fusion 2 (IT5702)",
+      "category": "motherboard",
+      "driver": "gigabyte-fusion2-usb",
+      "match": { "hid": { "vid": "048D", "pid": "5702", "usagePage": "FF89", "usage": "CC" } },
+      "status": "experimental"
+    },
+    {
+      "id": "gigabyte-fusion2-it8297",
+      "name": "Gigabyte RGB Fusion 2 (IT8297)",
+      "category": "motherboard",
+      "driver": "gigabyte-fusion2-usb",
+      "match": { "hid": { "vid": "048D", "pid": "8297", "usagePage": "FF89", "usage": "CC" } },
+      "status": "experimental"
+    },
+    {
+      "id": "gigabyte-fusion2-it8950",
+      "name": "Gigabyte RGB Fusion 2 (IT8950)",
+      "category": "motherboard",
+      "driver": "gigabyte-fusion2-usb",
+      "match": { "hid": { "vid": "048D", "pid": "8950", "usagePage": "FF89", "usage": "CC" } },
+      "status": "experimental"
+    },
+    {
+      "id": "gigabyte-rtx5070ti-eagle-oc-ice",
+      "name": "Gigabyte RTX 5070 Ti Eagle OC ICE",
+      "category": "gpu",
+      "driver": "gigabyte-gpu-rtx50",
+      "match": { "pci": { "vendor": "10DE", "device": "2C05", "subVendor": "1458", "subDevice": "4182" } },
+      "params": { "address": "0x75", "zones": 1 },
+      "status": "verified"
+    },
+    {
+      "id": "lianli-universal-screen-88",
+      "name": "Lian Li 8.8\" Universal Screen (frame LEDs)",
+      "category": "other",
+      "driver": "lianli-screen-led",
+      "match": { "usb": { "vid": "0416", "pid": "8050" } },
+      "status": "experimental"
+    },
+    {
+      "id": "kingston-fury-ddr5",
+      "name": "Kingston FURY DDR5 RGB",
+      "category": "ram",
+      "driver": "kingston-fury-ddr5",
+      "match": { "smbus": { "bus": "piix4" } },
+      "status": "verified"
+    }
+  ]
+}

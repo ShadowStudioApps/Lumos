@@ -1,0 +1,14 @@
+{
+  "id": "7ac1911a-0492-4b9d-9639-8194edc0c024",
+  "name": "Deep space",
+  "type": "fade",
+  "colors": [
+    "#081752",
+    "#0865A8",
+    "#35155C"
+  ],
+  "direction": "forward",
+  "size": 1,
+  "speedFactor": 0.45,
+  "usesPickedColor": false
+}

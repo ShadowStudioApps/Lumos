@@ -1,0 +1,14 @@
+{
+  "id": "1bad4c95-d6ff-4ae3-a2a5-49afb139af88",
+  "name": "Gold shine",
+  "type": "comet",
+  "colors": [
+    "#FFF7CC",
+    "#FFC400",
+    "#7A5C00"
+  ],
+  "direction": "forward",
+  "size": 0.9,
+  "speedFactor": 1.35,
+  "usesPickedColor": false
+}

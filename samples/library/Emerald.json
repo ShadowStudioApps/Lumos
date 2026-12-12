@@ -1,0 +1,14 @@
+{
+  "id": "252c2ccf-80c6-4799-b5ab-820c829b40e4",
+  "name": "Emerald",
+  "type": "gradient",
+  "colors": [
+    "#013220",
+    "#00A86B",
+    "#7CFFCB"
+  ],
+  "direction": "backward",
+  "size": 0.85,
+  "speedFactor": 0.65,
+  "usesPickedColor": false
+}

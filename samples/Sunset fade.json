@@ -1,0 +1,14 @@
+{
+  "id": "94865abd-35ca-4fc2-b79b-12aa8b7befcd",
+  "name": "Sunset fade",
+  "type": "fade",
+  "colors": [
+    "#FF9B38",
+    "#FF4063",
+    "#902DCC"
+  ],
+  "direction": "forward",
+  "size": 1,
+  "speedFactor": 1,
+  "usesPickedColor": false
+}

@@ -1,0 +1,15 @@
+{
+  "id": "1bf90f0c-4fbd-466c-a352-49e7129e1c81",
+  "name": "Ocean wave",
+  "type": "gradient",
+  "colors": [
+    "#0A2A6B",
+    "#0077B6",
+    "#00B4D8",
+    "#90E0EF"
+  ],
+  "direction": "forward",
+  "size": 0.8,
+  "speedFactor": 0.7,
+  "usesPickedColor": false
+}

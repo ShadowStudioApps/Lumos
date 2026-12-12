@@ -1,0 +1,14 @@
+{
+  "id": "2336add3-6eaf-4c9f-b98b-d4d3aca6d8c1",
+  "name": "Ocean comet",
+  "type": "comet",
+  "colors": [
+    "#D6FFFF",
+    "#00DCE6",
+    "#155AFF"
+  ],
+  "direction": "forward",
+  "size": 0.7,
+  "speedFactor": 2,
+  "usesPickedColor": false
+}

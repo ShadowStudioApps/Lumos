@@ -1,0 +1,13 @@
+{
+  "id": "e1872deb-ae78-44ab-bb11-50e5197d7b46",
+  "name": "Candle",
+  "type": "pulse",
+  "colors": [
+    "#FF8A00",
+    "#FFB347"
+  ],
+  "direction": "forward",
+  "size": 1,
+  "speedFactor": 0.45,
+  "usesPickedColor": false
+}

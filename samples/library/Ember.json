@@ -1,0 +1,13 @@
+{
+  "id": "fece32af-f92b-41eb-8de8-06cc57df253b",
+  "name": "Ember",
+  "type": "pulse",
+  "colors": [
+    "#FF3D00",
+    "#FFAB00"
+  ],
+  "direction": "forward",
+  "size": 1,
+  "speedFactor": 0.75,
+  "usesPickedColor": false
+}

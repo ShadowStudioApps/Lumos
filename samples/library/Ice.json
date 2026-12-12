@@ -1,0 +1,14 @@
+{
+  "id": "451fc9cd-21fb-4d3f-a460-d0eaa58b3595",
+  "name": "Ice",
+  "type": "gradient",
+  "colors": [
+    "#E0FFFF",
+    "#7FDBFF",
+    "#0074D9"
+  ],
+  "direction": "backward",
+  "size": 1,
+  "speedFactor": 0.6,
+  "usesPickedColor": false
+}

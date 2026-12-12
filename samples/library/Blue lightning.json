@@ -1,0 +1,14 @@
+{
+  "id": "dd96107e-4324-4945-865d-6cecf3aa80fa",
+  "name": "Blue lightning",
+  "type": "comet",
+  "colors": [
+    "#FFFFFF",
+    "#66CCFF",
+    "#0033FF"
+  ],
+  "direction": "forward",
+  "size": 0.46,
+  "speedFactor": 3.2,
+  "usesPickedColor": false
+}

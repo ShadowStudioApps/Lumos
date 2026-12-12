@@ -1,0 +1,14 @@
+{
+  "id": "04a40632-1b94-4db5-aa3c-0ede1594e89a",
+  "name": "Synthwave",
+  "type": "gradient",
+  "colors": [
+    "#FF00A8",
+    "#7A00FF",
+    "#00E5FF"
+  ],
+  "direction": "backward",
+  "size": 0.95,
+  "speedFactor": 1.15,
+  "usesPickedColor": false
+}

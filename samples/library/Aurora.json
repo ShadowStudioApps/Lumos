@@ -1,0 +1,15 @@
+{
+  "id": "e472cdf8-21cb-409e-b8a7-2cd34aaf11c2",
+  "name": "Aurora",
+  "type": "gradient",
+  "colors": [
+    "#00FFA3",
+    "#00B3FF",
+    "#8A2BE2",
+    "#36E7BB"
+  ],
+  "direction": "forward",
+  "size": 1,
+  "speedFactor": 0.4,
+  "usesPickedColor": false
+}

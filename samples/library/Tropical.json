@@ -1,0 +1,15 @@
+{
+  "id": "11a26a54-7300-497c-925f-861bf51c442e",
+  "name": "Tropical",
+  "type": "gradient",
+  "colors": [
+    "#FF6B6B",
+    "#FFD93D",
+    "#6BCB77",
+    "#4D96FF"
+  ],
+  "direction": "forward",
+  "size": 1,
+  "speedFactor": 1.2,
+  "usesPickedColor": false
+}

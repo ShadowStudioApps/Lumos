@@ -1,0 +1,14 @@
+{
+  "id": "121453da-76b6-4439-9993-d32538b37e59",
+  "name": "Royal",
+  "type": "fade",
+  "colors": [
+    "#1D0B4B",
+    "#4B2DB5",
+    "#D4AF37"
+  ],
+  "direction": "forward",
+  "size": 1,
+  "speedFactor": 0.8,
+  "usesPickedColor": false
+}

@@ -1,0 +1,13 @@
+{
+  "id": "e63dca52-2961-4d44-8b46-76b126ba488c",
+  "name": "Red scanner",
+  "type": "scanner",
+  "colors": [
+    "#FF0000",
+    "#7A0000"
+  ],
+  "direction": "forward",
+  "size": 0.54,
+  "speedFactor": 1.5,
+  "usesPickedColor": false
+}

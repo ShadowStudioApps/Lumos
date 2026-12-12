@@ -1,0 +1,323 @@
+using System;
+using System.Collections.Generic;
+using System.Security.Principal;
+using System.Threading;
+
+namespace Prism
+{
+    // Result of one detection pass, for the Devices page.
+    sealed class DetectReport
+    {
+        public readonly List<string> Problems = new List<string>();
+        public readonly List<DeviceEntry> ExperimentalOff = new List<DeviceEntry>(); // matched hardware might exist, not enabled
+        public readonly List<string> NeedsAdmin = new List<string>();
+        public readonly List<DeviceEntry> Excluded = new List<DeviceEntry>(); // the user turned these off
+        public readonly Dictionary<string, DeviceEntry> Failed = new Dictionary<string, DeviceEntry>(); // by entry name
+        public int Entries;
+        public int Drivers;
+    }
+
+    // Owns every connected device; detects them from the device database, reconnects on
+    // failure and serializes all writes. A failing device never blocks the others.
+    sealed class LightingService : IDisposable
+    {
+        readonly object sync = new object();
+        readonly List<IDevice> devices = new List<IDevice>();
+        readonly Dictionary<string, string> errors = new Dictionary<string, string>();
+        DateTime lastDetect = DateTime.MinValue;
+        bool needDetect = true;
+        bool disposed;
+        public bool RetryPending { get; private set; }
+        HashSet<string> enabledExperimental = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        readonly EffectEngine engine = new EffectEngine();
+        List<IEffect> effects;
+        public readonly CodePlugins Plugins;
+
+        public LightingService(bool allowCodePlugins)
+        {
+            PawnSmbus.Report = Log.Info;
+            Plugins = new CodePlugins(allowCodePlugins);
+        }
+
+        void EnsureEffects()
+        {
+            if (effects != null) return;
+            effects = new List<IEffect>(Plugins.Effects);
+            CustomFiles.Reload(effects);
+        }
+
+        // Keep immutable active definitions across edits, imports and automatic retries.
+        // Publish the UI catalog only when the user commits a selection.
+        public void UseEffects(List<IEffect> catalog)
+        {
+            lock (sync) effects = new List<IEffect>(catalog);
+        }
+
+        // Mirror the epoch at the engine start boundary, including redetection and wake.
+        public readonly System.Diagnostics.Stopwatch EffectClock = new System.Diagnostics.Stopwatch();
+
+        public List<IEffect> Effects
+        {
+            get
+            {
+                lock (sync)
+                {
+                    EnsureEffects();
+                    return new List<IEffect>(effects);
+                }
+            }
+        }
+
+        public List<string> EffectProblems { get { lock (sync) return new List<string>(Plugins.Problems); } }
+
+        public DetectReport LastReport { get; private set; }
+
+        public static bool IsAdmin()
+        {
+            using (var id = WindowsIdentity.GetCurrent())
+                return new WindowsPrincipal(id).IsInRole(WindowsBuiltInRole.Administrator);
+        }
+
+        public List<IDevice> Devices
+        {
+            get { lock (sync) return new List<IDevice>(devices); }
+        }
+
+        public string Status
+        {
+            get
+            {
+                lock (sync)
+                {
+                    var parts = new List<string>();
+                    foreach (var d in devices) parts.Add(d.Name);
+                    foreach (var kv in errors) parts.Add(kv.Key + ": " + kv.Value);
+                    return parts.Count == 0 ? "No supported device connected" : string.Join("  |  ", parts);
+                }
+            }
+        }
+
+        public bool HasErrors { get { lock (sync) return RetryPending || errors.Count > 0 || engine.HasFailures; } }
+
+        public Dictionary<string, string> DeviceErrors
+        {
+            get { lock (sync) return new Dictionary<string, string>(errors); }
+        }
+
+        // Forces a fresh detection on the next Apply (after enabling a device, for example).
+        public void Redetect()
+        {
+            lock (sync) needDetect = true;
+        }
+
+        void Detect(Settings s)
+        {
+            CloseDevices();
+            errors.Clear();
+            enabledExperimental = new HashSet<string>(s.EnabledExperimental, StringComparer.OrdinalIgnoreCase);
+            var excluded = new HashSet<string>(s.ExcludedDevices, StringComparer.OrdinalIgnoreCase);
+
+            var report = new DetectReport();
+            var entries = DeviceDatabase.Load(report.Problems);
+            var drivers = Plugins.Drivers;
+            report.Entries = entries.Count;
+            report.Drivers = drivers.Count;
+            var context = new DetectContext();
+
+            foreach (var entry in entries)
+            {
+                IDriver driver;
+                if (!drivers.TryGetValue(entry.Driver, out driver))
+                {
+                    report.Problems.Add(entry.Id + ": unknown driver '" + entry.Driver + "'");
+                    continue;
+                }
+                if (excluded.Contains(entry.Id))
+                {
+                    // Excluded by the user: never probed, never written to.
+                    report.Excluded.Add(entry);
+                    continue;
+                }
+                if (driver.NeedsAdministrator && !context.IsAdmin)
+                {
+                    report.NeedsAdmin.Add(entry.Name);
+                    continue;
+                }
+                if (entry.Status == DeviceStatus.Experimental && !enabledExperimental.Contains(entry.Id))
+                {
+                    // Not probed at all: experimental devices only talk to hardware once enabled.
+                    report.ExperimentalOff.Add(entry);
+                    continue;
+                }
+                try
+                {
+                    foreach (var dev in driver.Detect(entry, context)) devices.Add(dev);
+                }
+                catch (SmbusBusyException)
+                {
+                    // A busy probe does not mean the RAM disappeared.
+                    RetryPending = true;
+                }
+                catch (Exception ex)
+                {
+                    errors[entry.Name] = "detection failed (" + ex.Message + ")";
+                    report.Failed[entry.Name] = entry;
+                    Log.Problem(entry.Name, "detection failed: " + ex);
+                }
+            }
+            LastReport = report;
+            var found = new List<string>();
+            foreach (var d in devices) { found.Add(d.Name + " [" + d.Detail + "]"); Log.Resolved(d.Name); }
+            Log.Changed("Devices", found.Count == 0 ? "none" : string.Join("; ", found));
+            if (report.NeedsAdmin.Count > 0) Log.Changed("Needs administrator", string.Join(", ", report.NeedsAdmin));
+            foreach (var p in report.Problems) Log.Problem("Database", p);
+            lastDetect = DateTime.UtcNow;
+            needDetect = RetryPending;
+        }
+
+        public bool Apply(Settings s)
+        {
+            lock (sync)
+            {
+                if (disposed) return false;
+                RetryPending = false;
+                // A writer keeps retrying and can clear a transient failure before
+                // this poll. Only sustained hard failures request a new connection.
+                if (engine.HasFailures) needDetect = true;
+
+                IEffect fx = null;
+                if (!s.Off && s.Brightness > 0 && !string.IsNullOrEmpty(s.SoftwareEffect))
+                {
+                    EnsureEffects();
+                    fx = effects.Find(e => string.Equals(e.Id, s.SoftwareEffect, StringComparison.OrdinalIgnoreCase));
+                }
+
+                // Detect on first use, when asked, and retry failed devices at most every 15 s.
+                bool redetect = needDetect || (errors.Count > 0 && DateTime.UtcNow - lastDetect > TimeSpan.FromSeconds(15));
+                if ((redetect || fx == null || engine.Current != fx) && !StopWorkers()) return false;
+                if (redetect) Detect(s);
+
+                if (fx != null)
+                {
+                    errors.Remove("Effect");
+                    Func<IDevice, string> order = d => s.OrderFor(d.Key);
+                    Func<IDevice, int[]> counts = d => s.StripCounts(d);
+                    Func<IDevice, int> phase = d => s.PhaseFor(d.Key);
+                    if (!engine.Running)
+                    {
+                        EffectClock.Restart();
+                        engine.Start(fx, devices, order, counts, phase);
+                    }
+                    engine.Update(s.Brightness, s.Speed, s.Color, order, counts, phase);
+                    return errors.Count == 0;
+                }
+
+                byte level = (byte)Math.Round(s.Brightness * 2.55);
+                bool ok = true;
+                foreach (var d in devices.ToArray())
+                {
+                    if (!Run(d, s.Off, s.Effect, s.Color.R, s.Color.G, s.Color.B, level, s.Speed, s.OrderFor(d.Key)))
+                        ok = false;
+                }
+                return ok && errors.Count == 0;
+            }
+        }
+
+        bool StopWorkers()
+        {
+            if (engine.Stop())
+            {
+                Log.Resolved("Effect shutdown");
+                return true;
+            }
+            // Do not dispose, restart or write static colors while a previous
+            // generation is still inside a driver. Retry from the UI timer.
+            needDetect = RetryPending = true;
+            Log.Problem("Effect shutdown", "Waiting for workers to exit; device access deferred");
+            return false;
+        }
+
+        // Calibration: raw static color on one device (no channel correction); the others go dark.
+        public void ShowRaw(IDevice only, byte r, byte g, byte b)
+        {
+            lock (sync)
+            {
+                if (disposed || !StopWorkers()) return;
+                foreach (var d in devices.ToArray())
+                {
+                    if (d == only) Run(d, false, Effect.Static, r, g, b, 255, 0, "RGB");
+                    else Run(d, true, Effect.Static, 0, 0, 0, 0, 0, "RGB");
+                }
+            }
+        }
+
+        // order[k] is the color the device shows for our channel k (0 red, 1 green, 2 blue).
+        // To show the wanted color, channel k must carry the wanted value of order[k].
+        public static void Map(string order, byte r, byte g, byte b, out byte c0, out byte c1, out byte c2)
+        {
+            if (!Settings.IsOrder(order)) order = "RGB";
+            Func<char, byte> want = ch => ch == 'R' ? r : ch == 'G' ? g : b;
+            c0 = want(order[0]); c1 = want(order[1]); c2 = want(order[2]);
+        }
+
+        bool Run(IDevice d, bool off, Effect effect, byte r, byte g, byte b, byte level, int speed, string order)
+        {
+            byte c0, c1, c2;
+            Map(order, r, g, b, out c0, out c1, out c2);
+            for (int attempt = 0; attempt < 3; attempt++)
+            {
+                try
+                {
+                    if (off) d.Off(); else d.Set(effect, c0, c1, c2, level, speed);
+                    return true;
+                }
+                catch (SmbusBusyException)
+                {
+                    RetryPending = true;
+                    return false;
+                }
+                catch (Exception ex)
+                {
+                    if (attempt == 2)
+                    {
+                        // Drop it; the next detection (within 15 s) reconnects it.
+                        errors[d.Name] = "error (" + ex.Message + ")";
+                        Log.Problem(d.Name, ex.ToString());
+                        devices.Remove(d);
+                        try { d.Dispose(); } catch { }
+                        return false;
+                    }
+                    Thread.Sleep(300);
+                }
+            }
+            return false;
+        }
+
+        public void Dispose()
+        {
+            lock (sync)
+            {
+                if (disposed) return;
+                disposed = true;
+                if (!StopWorkers())
+                {
+                    // On process exit Windows reclaims outstanding native handles.
+                    // If the host remains alive, clean up only after a successful join.
+                    ThreadPool.QueueUserWorkItem(delegate
+                    {
+                        while (!engine.Stop()) Thread.Sleep(100);
+                        lock (sync) CloseDevices();
+                    });
+                    return;
+                }
+                CloseDevices();
+            }
+        }
+
+        void CloseDevices()
+        {
+            foreach (var d in devices) { try { d.Dispose(); } catch { } }
+            devices.Clear();
+        }
+    }
+}

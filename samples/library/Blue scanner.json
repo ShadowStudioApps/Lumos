@@ -1,0 +1,13 @@
+{
+  "id": "4b51fd04-e531-4245-9b96-c25c8ecc1922",
+  "name": "Blue scanner",
+  "type": "scanner",
+  "colors": [
+    "#00A2FF",
+    "#003A66"
+  ],
+  "direction": "backward",
+  "size": 0.68,
+  "speedFactor": 1.2,
+  "usesPickedColor": false
+}

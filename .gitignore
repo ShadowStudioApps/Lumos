@@ -1,0 +1,7 @@
+# Build output, logs and test executables
+bin/
+*.log
+*.exe
+*.pdb
+# Full PawnIO.Modules download; only SmbusPIIX4.bin and its license are kept
+modules/download/

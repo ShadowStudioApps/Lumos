@@ -1,0 +1,14 @@
+{
+  "id": "4ab58013-8ec8-400d-ae25-75fcf6cfff66",
+  "name": "Cyberpunk",
+  "type": "comet",
+  "colors": [
+    "#FF2A6D",
+    "#D1F7FF",
+    "#05D9E8"
+  ],
+  "direction": "backward",
+  "size": 0.82,
+  "speedFactor": 1.9,
+  "usesPickedColor": false
+}

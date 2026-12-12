@@ -1,0 +1,14 @@
+{
+  "id": "c65cb544-5073-44ef-8cdc-9c49afccb9fb",
+  "name": "Cotton candy",
+  "type": "fade",
+  "colors": [
+    "#FF9ECF",
+    "#A0E7FF",
+    "#FFFFFF"
+  ],
+  "direction": "forward",
+  "size": 1,
+  "speedFactor": 0.55,
+  "usesPickedColor": false
+}

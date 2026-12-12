@@ -1,0 +1,14 @@
+{
+  "id": "201b7a90-00a1-489f-951e-64883b1dab79",
+  "name": "Lava",
+  "type": "fade",
+  "colors": [
+    "#FF2400",
+    "#FF6A00",
+    "#7A0A00"
+  ],
+  "direction": "forward",
+  "size": 1,
+  "speedFactor": 0.65,
+  "usesPickedColor": false
+}

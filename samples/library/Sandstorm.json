@@ -1,0 +1,14 @@
+{
+  "id": "5492424e-7f0a-48ef-a10a-d5c4615b20cf",
+  "name": "Sandstorm",
+  "type": "gradient",
+  "colors": [
+    "#C2A25A",
+    "#E6C98A",
+    "#8A6B33"
+  ],
+  "direction": "forward",
+  "size": 0.6,
+  "speedFactor": 0.7,
+  "usesPickedColor": false
+}

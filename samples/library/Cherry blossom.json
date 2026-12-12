@@ -1,0 +1,14 @@
+{
+  "id": "6203add2-b3ee-4997-9205-c94f4d79e440",
+  "name": "Cherry blossom",
+  "type": "fade",
+  "colors": [
+    "#FFC1D6",
+    "#FF7AA8",
+    "#FFFFFF"
+  ],
+  "direction": "forward",
+  "size": 1,
+  "speedFactor": 0.6,
+  "usesPickedColor": false
+}

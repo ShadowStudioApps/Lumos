@@ -1,0 +1,14 @@
+{
+  "id": "abd4f5a6-ddcf-4c97-a342-5dc4eaaed184",
+  "name": "Neon city",
+  "type": "gradient",
+  "colors": [
+    "#FF00E5",
+    "#00F0FF",
+    "#7A00FF"
+  ],
+  "direction": "forward",
+  "size": 0.6,
+  "speedFactor": 1.3,
+  "usesPickedColor": false
+}

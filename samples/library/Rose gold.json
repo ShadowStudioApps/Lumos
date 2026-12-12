@@ -1,0 +1,14 @@
+{
+  "id": "33231944-ade0-4894-a365-6af67c7b8ded",
+  "name": "Rose gold",
+  "type": "gradient",
+  "colors": [
+    "#B76E79",
+    "#E8B4B8",
+    "#FFD1C1"
+  ],
+  "direction": "forward",
+  "size": 0.9,
+  "speedFactor": 0.55,
+  "usesPickedColor": false
+}

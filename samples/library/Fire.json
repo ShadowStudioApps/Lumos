@@ -1,0 +1,15 @@
+{
+  "id": "288e9e08-00a2-411a-bedb-30278125b9de",
+  "name": "Fire",
+  "type": "gradient",
+  "colors": [
+    "#7A0000",
+    "#FF3B00",
+    "#FF9F00",
+    "#FFD166"
+  ],
+  "direction": "backward",
+  "size": 0.5,
+  "speedFactor": 1.5,
+  "usesPickedColor": false
+}

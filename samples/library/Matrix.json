@@ -1,0 +1,14 @@
+{
+  "id": "103f3d4c-3c42-4e4b-8a37-034b5d472e40",
+  "name": "Matrix",
+  "type": "comet",
+  "colors": [
+    "#CCFFCC",
+    "#00FF41",
+    "#003B00"
+  ],
+  "direction": "backward",
+  "size": 0.55,
+  "speedFactor": 3.1,
+  "usesPickedColor": false
+}
