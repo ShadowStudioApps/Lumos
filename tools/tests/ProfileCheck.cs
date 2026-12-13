@@ -25,6 +25,56 @@ namespace Prism
                 return BitConverter.ToString(sha.ComputeHash(stream));
         }
 
+        static void CheckUpdatesAndReports()
+        {
+            Check(WebLinks.Validate("https://pawnio.eu/").Host == "pawnio.eu" &&
+                WebLinks.Validate(WebLinks.Repo + "/issues/new").Query == "", "HTTPS links and clean issue URL");
+            foreach (var url in new[] { "http://example.org/", "file:///C:/test", "javascript:alert(1)", "relative" })
+            {
+                bool rejected = false;
+                try { WebLinks.Validate(url); }
+                catch (ArgumentException) { rejected = true; }
+                Check(rejected, "unsafe link rejected: " + url);
+            }
+
+            string[] ordered = { "0.1.9", "v0.1.10", "0.2.0-alpha", "0.2.0-alpha.1", "0.2.0-alpha.beta",
+                "0.2.0-beta", "0.2.0-beta.2", "0.2.0-beta.11", "0.2.0-rc.1", "0.2.0", "1.0.0" };
+            for (int i = 1; i < ordered.Length; i++)
+                Check(Updates.Compare(ordered[i - 1], ordered[i]) < 0 && Updates.Compare(ordered[i], ordered[i - 1]) > 0,
+                    ordered[i - 1] + " precedes " + ordered[i]);
+            Check(Updates.Compare("v1.2.3+one", "1.2.3+two") == 0, "build metadata ignored");
+            Check(Updates.Latest(@"[{""tag_name"":""v99.0.0-beta"",""draft"":false,""prerelease"":true},
+                {""tag_name"":""v100.0.0"",""draft"":true},{""tag_name"":""v99.01.0"",""draft"":false},
+                {""tag_name"":""v98.0.0"",""draft"":false}]") == "v99.0.0-beta", "published beta wins, drafts and invalid tags ignored");
+            Check(Updates.Latest("[{\"draft\":false,\"tag_name\":\"v" + AppVersion.Display + "\"}]") == null,
+                "same version gives no notification");
+
+            long now = DateTime.UtcNow.Ticks;
+            var settings = Settings.Load();
+            Check(!Updates.Due(settings, now), "automatic checks off by default");
+            settings.AutoUpdates = true;
+            Check(Updates.Due(settings, now), "first opt-in check due");
+            settings.LastUpdateCheckUtcTicks = now;
+            settings.Save();
+            settings = Settings.Load();
+            Check(!Updates.Due(settings, now + TimeSpan.TicksPerDay - 1) && Updates.Due(settings, now + TimeSpan.TicksPerDay),
+                "24-hour interval survives restart");
+
+            string sample = "work-PC\\A.B at C:\\Users\\Another Person\\private.txt\r\n" +
+                "c:/users/Elsewhere/Documents/log.txt\r\nD:\\\\Users\\\\Someone\\\\log\r\nGPU 123";
+            string safe = ProblemReport.Sanitize(sample, "a.b", "WORK-PC");
+            Check(safe == "[redacted]\\[redacted] at [profile path]\r\n[profile path]\r\n[profile path]\r\nGPU 123",
+                "case, regex characters, machine, other profiles, spaces and slash variants");
+            Directory.CreateDirectory(Log.Folder);
+            using (var writer = new StreamWriter(Path.Combine(Log.Folder, "prism.1.log")))
+                for (int i = 0; i < 200; i++) writer.WriteLine("line-" + i);
+            File.WriteAllText(Path.Combine(Log.Folder, "prism.log"), "line-200\nline-201\n");
+            string report = ProblemReport.Create("Device C:\\Users\\Other Name\\test");
+            Check(report.Contains("Windows build") && !report.Contains("Other Name") &&
+                report.Contains("[Recent log]\r\nline-2\r\n") && report.EndsWith("line-201\r\n"),
+                "sanitized device report with last 200 lines across log rotation");
+        }
+
         static int Main(string[] args)
         {
             string mode = args.Length > 0 ? args[0] : "fresh";
@@ -50,6 +100,11 @@ namespace Prism
                     Check(!Directory.Exists(lumos), "no Lumos folder before the first run");
                     Check(!LumosData.MigrateFromPrism(), "nothing to migrate on a fresh profile");
                     Check(!Settings.Load().AllowCodePlugins, "plugins default to off");
+                    if (LumosData.IsTest && !string.Equals(LumosData.AppData, real, StringComparison.OrdinalIgnoreCase))
+                    {
+                        CheckUpdatesAndReports();
+                        CustomEffectCheck.Run(Check);
+                    }
                 }
                 else
                 {

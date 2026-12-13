@@ -255,7 +255,7 @@ namespace Prism
                     string url = data.LinkUrl;
                     menu.Items.Add(data.LinkText, null, delegate
                     {
-                        try { System.Diagnostics.Process.Start(url); }
+                        try { WebLinks.Open(url); }
                         catch (Exception ex) { MessageBox.Show("Could not open " + url + ": " + ex.Message, "Lumos"); }
                     });
                 }
@@ -271,7 +271,7 @@ namespace Prism
 
         string ReportText()
         {
-            var report = new StringBuilder("Lumos device report\r\n\r\n");
+            var report = new StringBuilder("Lumos v" + AppVersion.Display + " device report\r\n\r\n");
             string group = null;
             foreach (var data in deviceCards)
             {

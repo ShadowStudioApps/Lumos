@@ -59,6 +59,25 @@ namespace Prism
             Write("INFO ", key + ": recovered");
         }
 
+        internal static string RecentLines(int count)
+        {
+            lock (sync)
+            {
+                var current = File.Exists(FilePath) ? File.ReadAllLines(FilePath) : new string[0];
+                var result = new StringBuilder();
+                string previous = Path.Combine(Folder, "prism.1.log");
+                if (current.Length < count && File.Exists(previous))
+                {
+                    var older = File.ReadAllLines(previous);
+                    for (int i = Math.Max(0, older.Length - (count - current.Length)); i < older.Length; i++)
+                        result.AppendLine(older[i]);
+                }
+                for (int i = Math.Max(0, current.Length - count); i < current.Length; i++)
+                    result.AppendLine(current[i]);
+                return result.ToString();
+            }
+        }
+
         static void Write(string level, string message)
         {
             try

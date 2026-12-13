@@ -46,18 +46,14 @@ namespace Prism
                 catch (Exception ex) { LumosLayout.SetBanner(settingsStatus, "Could not open logs: " + ex.Message); }
             };
             var export = SettingsButton("Export report", "\uE896");
-            export.Click += delegate
-            {
-                export.Enabled = false;
-                devices.Export(delegate(string error)
-                {
-                    export.Enabled = true;
-                    LumosLayout.SetBanner(settingsStatus, error ?? "");
-                });
-            };
+            var problem = SettingsButton("Report a problem", "\uE90A");
+            problem.Width = Dpi.S(196);
+            export.Click += delegate { SaveDiagnostics(false, export, problem); };
+            problem.Click += delegate { SaveDiagnostics(true, export, problem); };
             LumosLayout.AddBlock(tools, SettingsRow("Log folder", "View Lumos's activity and device errors.", openLog));
             LumosLayout.AddBlock(tools, new Panel { Height = Math.Max(1, Dpi.S(1)), BackColor = LumosTheme.Border, Margin = new Padding(Dpi.S(16), 0, Dpi.S(16), 0) });
             LumosLayout.AddBlock(tools, SettingsRow("Device report", "Save device names, connection details, and hardware IDs.", export));
+            LumosLayout.AddBlock(tools, SettingsRow("Problem report", "Save device details and up to 200 recent log lines locally. Nothing is uploaded.", problem));
             diagnostics.Padding = new Padding(Dpi.S(8));
             diagnostics.Controls.Add(tools);
             LumosLayout.AddBlock(rows, diagnostics);
@@ -72,8 +68,7 @@ namespace Prism
         Control BuildAboutCard()
         {
             string build = File.GetLastWriteTime(Application.ExecutablePath).ToString("yyyy-MM-dd HH:mm");
-            Version version = typeof(MainForm).Assembly.GetName().Version;
-            string prefix = version == null || version.ToString() == "0.0.0.0" ? "" : "v" + version + "  \u00b7  ";
+            string prefix = "v" + AppVersion.Display + "  \u00b7  ";
             var card = new LumosCard { AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink,
                 Padding = new Padding(Dpi.S(17)), Margin = Padding.Empty };
             var row = new TableLayoutPanel { Dock = DockStyle.Top, ColumnCount = 2, AutoSize = true,
@@ -95,8 +90,103 @@ namespace Prism
             copy.Dock = DockStyle.None;
             copy.Anchor = AnchorStyles.Left | AnchorStyles.Right;
             row.Controls.Add(copy, 1, 0);
-            card.Controls.Add(row);
+            var rows = LumosLayout.Column();
+            rows.BackColor = LumosTheme.Surface;
+            LumosLayout.AddBlock(rows, row);
+            checkUpdates = SettingsButton("Check for updates", "\uE895");
+            checkUpdates.Width = Dpi.S(196);
+            checkUpdates.Click += delegate { CheckUpdates(true); };
+            LumosLayout.AddBlock(rows, SettingsRow("Updates", "Check GitHub for new versions, including beta releases.", checkUpdates));
+            var automatic = new LumosButton { Switch = true, Width = Dpi.S(104),
+                AccessibleRole = AccessibleRole.CheckButton, AccessibleName = "Check for updates automatically",
+                Selected = settings.AutoUpdates, Text = settings.AutoUpdates ? "On" : "Off" };
+            automatic.Click += delegate
+            {
+                settings.AutoUpdates = !settings.AutoUpdates;
+                try { settings.Save(); }
+                catch (Exception ex)
+                {
+                    settings.AutoUpdates = !settings.AutoUpdates;
+                    MessageBox.Show(this, "Could not save update preferences: " + ex.Message, "Lumos");
+                    return;
+                }
+                automatic.Selected = settings.AutoUpdates;
+                automatic.Text = automatic.Selected ? "On" : "Off";
+                CheckUpdates(false);
+            };
+            LumosLayout.AddBlock(rows, SettingsRow("Check for updates automatically", "At most once every 24 hours. Lumos never installs updates.", automatic));
+            card.Controls.Add(rows);
             return card;
+        }
+
+        void SaveDiagnostics(bool problem, LumosButton export, LumosButton report)
+        {
+            export.Enabled = report.Enabled = false;
+            devices.Export(problem, delegate(string error, bool saved)
+            {
+                export.Enabled = report.Enabled = true;
+                LumosLayout.SetBanner(settingsStatus, error ?? "");
+                if (problem && saved && ConfirmAction("Report saved", "Review the file before sharing it. Open GitHub to create an issue? You can attach the file yourself.", "Open GitHub"))
+                    OpenLink(WebLinks.Repo + "/issues/new");
+            });
+        }
+
+        void OpenLink(string url)
+        {
+            try { WebLinks.Open(url); }
+            catch (Exception ex) { MessageBox.Show(this, "Could not open the link: " + ex.Message, "Lumos"); }
+        }
+
+        LumosButton checkUpdates;
+        string notifiedTag;
+
+        void StartUpdateSchedule()
+        {
+            var timer = new Timer { Interval = 60 * 60 * 1000 };
+            timer.Tick += delegate { CheckUpdates(false); };
+            Disposed += delegate { timer.Dispose(); };
+            tray.BalloonTipClicked += delegate { if (notifiedTag != null) OpenRelease(notifiedTag); };
+            timer.Start();
+            CheckUpdates(false);
+        }
+
+        void OpenRelease(string tag)
+        {
+            OpenLink(WebLinks.Repo + "/releases/tag/" + Uri.EscapeDataString(tag));
+        }
+
+        async void CheckUpdates(bool manual)
+        {
+            if (!checkUpdates.Enabled) return;
+            long now = DateTime.UtcNow.Ticks;
+            if (!manual && !Updates.Due(settings, now)) return;
+            checkUpdates.Enabled = false;
+            try
+            {
+                // Persist the attempt before contacting GitHub, including failed checks.
+                settings.LastUpdateCheckUtcTicks = now;
+                settings.Save();
+                string tag = await Updates.CheckAsync();
+                if (IsDisposed || Disposing) return;
+                if (manual)
+                {
+                    if (tag == null) MessageBox.Show(this, "Lumos is up to date.", "Lumos");
+                    else if (ConfirmAction("Update available", "Lumos " + tag + " is available. Open its release page on GitHub?", "View release"))
+                        OpenRelease(tag);
+                }
+                else if (settings.AutoUpdates && tag != null)
+                {
+                    notifiedTag = tag;
+                    tray.ShowBalloonTip(10000, "Lumos update available", "Click to view " + tag + " on GitHub.", ToolTipIcon.Info);
+                }
+            }
+            catch (Exception ex)
+            {
+                Log.Warn("Update check failed: " + ex.Message);
+                if (manual && !IsDisposed && !Disposing)
+                    MessageBox.Show(this, "Could not check for updates: " + ex.Message, "Lumos");
+            }
+            finally { if (!IsDisposed && !Disposing) checkUpdates.Enabled = true; }
         }
 
         const string PluginWarning = "Lets Lumos load driver and effect DLLs. They run with administrator rights. Only enable this for files you trust.";
@@ -183,7 +273,10 @@ namespace Prism
             var label = LumosLayout.TextLabel(title, LumosTheme.Text, 11, true);
             label.Margin = new Padding(0, 0, 0, Dpi.S(4));
             var caption = LumosLayout.TextLabel(detail, LumosTheme.Muted, 9, false);
-            copy.SizeChanged += delegate { caption.MaximumSize = new Size(copy.ClientSize.Width, 0); };
+            copy.SizeChanged += delegate
+            {
+                label.MaximumSize = caption.MaximumSize = new Size(copy.ClientSize.Width, 0);
+            };
             LumosLayout.AddBlock(copy, label);
             LumosLayout.AddBlock(copy, caption);
             row.Controls.Add(copy, 0, 0);

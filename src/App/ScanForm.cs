@@ -264,29 +264,35 @@ namespace Prism
             applyNow();
         }
 
-        // Saves a plain-text report (device names and hardware IDs only) chosen by the user.
-        public void Export(Action<string> completed)
+        // Both reports use the same device scan and one user-selected destination.
+        public void Export(bool problem, Action<string, bool> completed)
         {
             if (!HasScanned || scanning)
             {
-                pendingExport = delegate { SaveReport(completed); };
+                pendingExport = delegate { SaveReport(problem, completed); };
                 if (!HasScanned) Scan();
                 return;
             }
-            SaveReport(completed);
+            SaveReport(problem, completed);
         }
 
-        void SaveReport(Action<string> completed)
+        void SaveReport(bool problem, Action<string, bool> completed)
         {
+            bool saved = false;
             string error = null;
             try
             {
-                using (var dlg = new SaveFileDialog { FileName = "lumos-devices.txt", Filter = "Text file (*.txt)|*.txt" })
+                using (var dlg = new SaveFileDialog { FileName = problem ? "lumos-problem.txt" : "lumos-devices.txt", Filter = "Text file (*.txt)|*.txt" })
                     if (dlg.ShowDialog(FindForm()) == DialogResult.OK)
-                        File.WriteAllText(dlg.FileName, ReportText(), Encoding.UTF8);
+                    {
+                        string text = ReportText();
+                        if (problem) text = ProblemReport.Create(text);
+                        File.WriteAllText(dlg.FileName, text, Encoding.UTF8);
+                        saved = true;
+                    }
             }
             catch (Exception ex) { error = "Export failed: " + ex.Message; }
-            completed(error);
+            completed(error, saved);
         }
 
         // Called after every apply, so cards follow reconnects and errors.

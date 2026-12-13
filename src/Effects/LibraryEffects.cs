@@ -67,6 +67,14 @@ namespace Prism
                 "#C2A25A #E6C98A #8A6B33", "forward", 0.6, 0.7);
             Add(effects, reserved, "7ac1911a-0492-4b9d-9639-8194edc0c024", "Deep space", "fade",
                 "#081752 #0865A8 #35155C", "forward", 1, 0.45);
+            Add(effects, reserved, "9b70d474-505e-4faa-8107-4e845cd87d6e", "Perseid rain", "meteor",
+                "#DCF9FF #4BB6FF #8866FF", "forward", 0.28, 2.4);
+            Add(effects, reserved, "28965cf7-9cb4-47ac-99e7-660cdab377c3", "Sunrise wipe", "wipe",
+                "#4C208F #FF4964 #FFB52E", "forward", 0.45, 2.5);
+            Add(effects, reserved, "0c6a7a3a-dc7a-422a-848c-f08cdf69a3df", "Plasma impact", "collide",
+                "#00E1FF #FB4199 #AF61FF", "forward", 0.6, 3);
+            Add(effects, reserved, "ec3dc6b2-1929-47b1-a02c-e10aa3775db3", "Starry night", "twinkle",
+                "#324AC4 #FFE5A8 #9EDAFF #FFEFFF", "forward", 0.6, 1.4);
         }
 
         static void Add(List<IEffect> effects, HashSet<string> reserved, string id, string name,

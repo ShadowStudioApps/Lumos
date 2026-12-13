@@ -18,6 +18,8 @@ namespace Prism
         public int Speed = 5;        // 0 fast .. 9 slow
         public bool Off;
         public bool AllowCodePlugins;
+        public bool AutoUpdates;
+        public long LastUpdateCheckUtcTicks;
         // Id of a software effect (Effects\*); empty = the hardware effect above.
         public string SoftwareEffect = "";
         // Channel order per device: the color each device shows for our red, green and blue
@@ -112,6 +114,12 @@ namespace Prism
                         case "speed":
                             if (int.TryParse(v, out n)) s.Speed = Math.Max(0, Math.Min(9, n));
                             break;
+                        case "autoUpdates": s.AutoUpdates = v == "1"; break;
+                        case "lastUpdateCheckUtc":
+                            long ticks;
+                            if (long.TryParse(v, NumberStyles.None, CultureInfo.InvariantCulture, out ticks)
+                                && ticks <= DateTime.MaxValue.Ticks) s.LastUpdateCheckUtcTicks = ticks;
+                            break;
                         case "plugins":
                             s.AllowCodePlugins = v == "1";
                             break;
@@ -185,6 +193,8 @@ namespace Prism
                 "color=" + (Color.ToArgb() & 0xFFFFFF).ToString("X6"),
                 "brightness=" + Brightness,
                 "speed=" + Speed,
+                "autoUpdates=" + (AutoUpdates ? "1" : "0"),
+                "lastUpdateCheckUtc=" + LastUpdateCheckUtcTicks.ToString(CultureInfo.InvariantCulture),
                 "plugins=" + (AllowCodePlugins ? "1" : "0"),
                 "off=" + (Off ? "1" : "0"),
                 "software=" + SoftwareEffect,
@@ -306,6 +316,7 @@ namespace Prism
             ApplyNow();
             ScheduleLightingReapply(20000, "startup");
             ScheduleLightingReapply(60000, "startup");
+            StartUpdateSchedule();
         }
 
         protected override void OnFormClosing(FormClosingEventArgs e)
@@ -599,7 +610,7 @@ namespace Prism
         static extern bool SetProcessDPIAware();
 
         // Environment.OSVersion reports 6.2 to programs without a compatibility manifest.
-        static string WindowsBuild()
+        internal static string WindowsBuild()
         {
             try
             {
@@ -629,8 +640,8 @@ namespace Prism
                         "Lumos", MessageBoxButtons.OK, MessageBoxIcon.Error);
                     return;
                 }
-                Log.Info(string.Format("Lumos started (build {0:yyyy-MM-dd HH:mm}, Windows {1}, administrator: {2})",
-                    File.GetLastWriteTime(Application.ExecutablePath), WindowsBuild(), LightingService.IsAdmin()));
+                Log.Info(string.Format("Lumos started (v{0}, build {1:yyyy-MM-dd HH:mm}, Windows {2}, administrator: {3})",
+                    AppVersion.Display, File.GetLastWriteTime(Application.ExecutablePath), WindowsBuild(), LightingService.IsAdmin()));
                 // Any unhandled error is written to the log before Windows ends the program.
                 Application.SetUnhandledExceptionMode(UnhandledExceptionMode.CatchException);
                 Application.ThreadException += (sender, e) => Log.Error("Unhandled error in the window", e.Exception);

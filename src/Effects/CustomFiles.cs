@@ -106,7 +106,9 @@ namespace Prism
                 (direction != "forward" && direction != "backward") || !(data["usesPickedColor"] is bool))
                 throw new InvalidDataException("Invalid name, type, direction or picked color flag.");
             var stops = data["colors"] as object[];
-            if (stops == null || stops.Length < 2 || stops.Length > 5) throw new InvalidDataException("Expected 2 to 5 colors.");
+            int minimum = type == "twinkle" ? 1 : 2;
+            if (stops == null || stops.Length < minimum || stops.Length > 5)
+                throw new InvalidDataException("Expected " + minimum + " to 5 colors.");
             var colors = new Color[stops.Length];
             for (int i = 0; i < stops.Length; i++)
             {
