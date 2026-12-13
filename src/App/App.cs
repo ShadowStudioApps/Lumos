@@ -3,6 +3,7 @@ using System.Drawing;
 using System.Globalization;
 using System.IO;
 using System.Threading;
+using System.Threading.Tasks;
 using System.Windows.Forms;
 using Microsoft.Win32;
 
@@ -60,6 +61,19 @@ namespace Prism
         {
             string v;
             return Orders.TryGetValue(key, out v) ? v : "RGB";
+        }
+
+        // Take a stable copy on the UI thread before background redetection.
+        public Settings LightingSnapshot()
+        {
+            var copy = new Settings { Effect = Effect, Color = Color, Brightness = Brightness,
+                Speed = Speed, Off = Off, SoftwareEffect = SoftwareEffect };
+            copy.EnabledExperimental.AddRange(EnabledExperimental);
+            copy.ExcludedDevices.AddRange(ExcludedDevices);
+            foreach (var pair in Orders) copy.Orders.Add(pair.Key, pair.Value);
+            foreach (var pair in Phases) copy.Phases.Add(pair.Key, pair.Value);
+            foreach (var pair in StripLeds) copy.StripLeds.Add(pair.Key, (int[])pair.Value.Clone());
+            return copy;
         }
 
         public static bool IsOrder(string v)
@@ -216,7 +230,7 @@ namespace Prism
 
             softwareEffects = lighting.Effects;
             activeEffect = softwareEffects.Find(e => IsEffect(e.Id, settings.SoftwareEffect));
-            devices = new DevicesPanel(lighting, settings, ApplyNow);
+            devices = new DevicesPanel(lighting, settings, ApplyNow, RedetectScreenAsync);
             BuildWindow();
             brightness.Value = settings.Brightness;
             speed.Value = settings.Speed;
@@ -397,17 +411,45 @@ namespace Prism
             debounce.Start();
         }
 
+        async Task RedetectScreenAsync()
+        {
+            Settings snapshot = settings.LightingSnapshot();
+            // The retry poll also takes the device lock. Do not block the UI on
+            // that lock while the background detection is in progress.
+            retry.Stop();
+            try
+            {
+                bool ok = await Task.Run(delegate
+                {
+                    lighting.Redetect();
+                    return lighting.Apply(snapshot);
+                });
+                if (!IsDisposed && !Disposing) ShowApplyResult(ok);
+            }
+            finally
+            {
+                if (!IsDisposed && !Disposing) retry.Start();
+            }
+        }
+
         void ApplyNow()
         {
-            bool ok = lighting.Apply(settings);
+            ShowApplyResult(lighting.Apply(settings));
+            try { settings.Save(); }
+            catch (Exception ex) { LumosLayout.SetBanner(status, "Settings not saved: " + ex.Message); Log.Problem("Settings", ex.Message); }
+        }
+
+        void ShowApplyResult(bool ok)
+        {
             retry.Interval = lighting.RetryPending ? 1000 : 15000;
             preview.Configure(lighting.Devices, settings);
             UpdateLightingControls();
             bool anyError = !ok || lighting.HasErrors;
             devices.RefreshDevices();
-            LumosLayout.SetBanner(status, anyError ? "A device needs attention. See Devices for details." : "");
-            try { settings.Save(); }
-            catch (Exception ex) { LumosLayout.SetBanner(status, "Settings not saved: " + ex.Message); Log.Problem("Settings", ex.Message); }
+            var report = lighting.LastReport;
+            string warning = anyError ? "A device needs attention. See Devices for details." : "";
+            if (report != null && report.BusyScreen != null) warning = report.ScreenWarning + " See Devices.";
+            LumosLayout.SetBanner(status, warning);
         }
         void PickColor()
         {

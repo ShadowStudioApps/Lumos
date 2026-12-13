@@ -8,6 +8,11 @@ using Microsoft.Win32.SafeHandles;
 
 namespace Prism
 {
+    sealed class UsbDeviceInUseException : Win32Exception
+    {
+        public UsbDeviceInUseException(int error) : base(error, "The device is in use by another program.") { }
+    }
+
     // Minimal WinUSB access for devices that Windows already binds to winusb.sys.
     // It never installs or changes a driver. It only opens the existing device interface,
     // checks the endpoint it was told to use, and writes to it.
@@ -95,7 +100,7 @@ namespace Prism
             {
                 int err = Marshal.GetLastWin32Error();
                 if (err == 5 || err == 32)
-                    throw new InvalidOperationException("the device is in use by another program (for example its own app); close it and scan again");
+                    throw new UsbDeviceInUseException(err);
                 throw new Win32Exception(err, "Cannot open the USB device");
             }
             IntPtr iface;

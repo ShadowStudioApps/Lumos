@@ -24,6 +24,8 @@ Testing is limited to one owner's PC with these three devices.
 
 Other hardware is untested or experimental. A similar model name does not guarantee compatibility.
 
+If L-Connect 3 is using the Lian Li 8.8" screen, open **Devices → …** to exclude it or confirm stopping L-Connect to control the frame LEDs. Fan and pump control may be interrupted.
+
 ## Build and run
 
 Use 64-bit Windows with .NET Framework 4.8. Kingston RAM control requires administrator access and the signed [PawnIO driver](https://pawnio.eu/). Install the official edition. The repository includes the SMBus module and its [license](modules/COPYING-PawnIO.Modules).

@@ -4,6 +4,7 @@ using System.Drawing;
 using System.IO;
 using System.Text;
 using System.Threading;
+using System.Threading.Tasks;
 using System.Windows.Forms;
 
 namespace Prism
@@ -14,16 +15,19 @@ namespace Prism
         readonly LightingService lighting;
         readonly Settings settings;
         readonly Action applyNow;
+        readonly Func<Task> redetectScreen;
+        bool takingScreen;
         List<ScanItem> lastScan = new List<ScanItem>();
         bool scanning;
 
         public bool HasScanned { get; private set; }
 
-        public DevicesPanel(LightingService lighting, Settings settings, Action applyNow)
+        public DevicesPanel(LightingService lighting, Settings settings, Action applyNow, Func<Task> redetectScreen)
         {
             this.lighting = lighting;
             this.settings = settings;
             this.applyNow = applyNow;
+            this.redetectScreen = redetectScreen;
             Dock = DockStyle.Fill;
             BuildPage();
         }
@@ -66,13 +70,78 @@ namespace Prism
         {
             lastScan = items;
             scanning = false;
-            rescan.Enabled = true;
+            rescan.Enabled = !takingScreen;
             rescan.Text = "Auto Detect";
             Populate();
 
             var export = pendingExport;
             pendingExport = null;
             if (export != null) export();
+        }
+
+        async void TakeScreen(DeviceEntry entry)
+        {
+            if (takingScreen || entry == null) return;
+            var answer = MessageBox.Show(this,
+                "Stop L-Connect 3 and let Lumos control the screen's frame LEDs?\n\n" +
+                "L-Connect's screen content and fan or pump control may stop until you start L-Connect again " +
+                "or restart Windows. If the app stays open, Lumos will force it to close.",
+                "Stop L-Connect 3?", MessageBoxButtons.YesNo, MessageBoxIcon.Warning, MessageBoxDefaultButton.Button2);
+            // A scheduled retry can rebuild the card while the confirmation is open.
+            var report = lighting.LastReport;
+            if (answer != DialogResult.Yes || takingScreen || IsDisposed || report == null ||
+                report.BusyScreen == null || report.BusyScreen.Id != entry.Id ||
+                !report.LConnectRunning || settings.ExcludedDevices.Contains(entry.Id)) return;
+
+            takingScreen = true;
+            cards.Enabled = false;
+            rescan.Enabled = false;
+            LumosLayout.SetBanner(banner, "Waiting for L-Connect 3 to release the screen...");
+            Log.Info("User confirmed stopping L-Connect 3 for " + entry.Id);
+            Task detect = null;
+            try
+            {
+                await LConnect.StopAsync();
+                if (IsDisposed || Disposing) return;
+                LumosLayout.SetBanner(banner, "Checking the Lian Li screen...");
+                detect = redetectScreen();
+                if (await Task.WhenAny(detect, Task.Delay(15000)) != detect)
+                {
+                    // A hardware call cannot safely be aborted. Leave the service's
+                    // device lock alone and let its normal refresh finish later.
+                    LConnect.ObserveLateFailure(detect, "Screen detection");
+                    ReportStopFailure("Screen detection timed out. Check the USB connection.");
+                    return;
+                }
+                await detect;
+                if (IsDisposed || Disposing) return;
+                if (!lighting.Devices.Exists(d => d.Entry.Id == entry.Id))
+                    ReportStopFailure("Lumos could not take control of the screen. Check the USB connection and choose Auto Detect.");
+                else Log.Info("Lumos took control of the Lian Li screen frame LEDs.");
+            }
+            catch (Exception ex)
+            {
+                ReportStopFailure("Could not take control of the screen: " + ex.Message);
+            }
+            finally
+            {
+                takingScreen = false;
+                if (!IsDisposed && !Disposing)
+                {
+                    cards.Enabled = true;
+                    rescan.Enabled = !scanning;
+                    if (detect == null || detect.IsCompleted) Populate();
+                    else LumosLayout.SetBanner(banner, "Screen detection is still pending.");
+                }
+            }
+        }
+
+        void ReportStopFailure(string message)
+        {
+            Log.Error("L-Connect 3: " + message);
+            if (!IsDisposed && !Disposing)
+                MessageBox.Show(this, message + "\n\nIf fan or pump control stopped, start L-Connect 3 again.",
+                    "Lian Li screen", MessageBoxButtons.OK, MessageBoxIcon.Warning);
         }
 
         // Exclude: Lumos stops talking to this device completely (its lights keep their last

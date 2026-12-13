@@ -21,6 +21,7 @@ namespace Prism
         {
             public string Group, Name, Type, Status, Detail, LinkText, LinkUrl;
             public CardState State;
+            public bool CanStopLConnect;
             public IDevice Device;
             public DeviceEntry Entry;
         }
@@ -90,7 +91,12 @@ namespace Prism
                 {
                     DeviceEntry failed = null;
                     if (report != null) report.Failed.TryGetValue(error.Key, out failed);
-                    deviceCards.Add(new DeviceCardData { Group = Problems, Name = error.Key, Status = "Error", Detail = error.Value, State = CardState.Error, Entry = failed });
+                    deviceCards.Add(new DeviceCardData
+                    {
+                        Group = Problems, Name = error.Key, Status = "Error", Detail = error.Value,
+                        State = CardState.Error, Entry = failed,
+                        CanStopLConnect = failed != null && report.BusyScreen == failed && report.LConnectRunning
+                    });
                 }
             }
 
@@ -143,7 +149,8 @@ namespace Prism
             }
 
             string warning = "";
-            if (errors.ContainsKey("Effect")) warning = errors["Effect"];
+            if (takingScreen) warning = "Waiting for L-Connect 3 to release the screen...";
+            else if (errors.ContainsKey("Effect")) warning = errors["Effect"];
             else if (errors.Count > 0) warning = "One or more devices need attention. See Device errors below.";
             else if (scanError != null) warning = "Hardware scan failed: " + scanError;
             else if (report != null && report.NeedsAdmin.Count > 0) warning = "Needs administrator: " + string.Join(", ", report.NeedsAdmin) + ".";
@@ -236,6 +243,9 @@ namespace Prism
                     menu.Items.Add("Include in Lumos", null, delegate { ToggleExcluded(data.Entry); });
                 else
                 {
+                    if (data.CanStopLConnect)
+                        menu.Items.Add("Stop L-Connect and control this screen", null,
+                            delegate { TakeScreen(data.Entry); }).Enabled = !takingScreen;
                     if (experimental)
                         menu.Items.Add(settings.EnabledExperimental.Contains(data.Entry.Id) ? "Disable experimental device" : "Enable experimental device", null, delegate { ToggleExperimental(data.Entry); });
                     if (canExclude) menu.Items.Add("Exclude from Lumos", null, delegate { ToggleExcluded(data.Entry); });

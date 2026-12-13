@@ -13,6 +13,19 @@ namespace Prism
         public readonly List<string> NeedsAdmin = new List<string>();
         public readonly List<DeviceEntry> Excluded = new List<DeviceEntry>(); // the user turned these off
         public readonly Dictionary<string, DeviceEntry> Failed = new Dictionary<string, DeviceEntry>(); // by entry name
+        public DeviceEntry BusyScreen;
+        public bool LConnectRunning;
+
+        public string ScreenWarning
+        {
+            get
+            {
+                if (BusyScreen == null) return "";
+                return LConnectRunning ? "L-Connect 3 is using the Lian Li screen."
+                    : "The Lian Li screen is in use by another program.";
+            }
+        }
+
         public int Entries;
         public int Drivers;
     }
@@ -160,7 +173,15 @@ namespace Prism
                 }
                 catch (Exception ex)
                 {
-                    errors[entry.Name] = "detection failed (" + ex.Message + ")";
+                    if (driver is LianLiScreenLedDriver && ex is UsbDeviceInUseException)
+                    {
+                        report.BusyScreen = entry;
+                        report.LConnectRunning = LConnect.IsRunning();
+                        errors[entry.Name] = report.ScreenWarning + (report.LConnectRunning
+                            ? " Open the actions menu to stop L-Connect or exclude the screen."
+                            : " Close that program, then choose Auto Detect.");
+                    }
+                    else errors[entry.Name] = "detection failed (" + ex.Message + ")";
                     report.Failed[entry.Name] = entry;
                     Log.Problem(entry.Name, "detection failed: " + ex);
                 }
