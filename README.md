@@ -47,12 +47,13 @@ Start-Process cmd.exe -Verb RunAs -ArgumentList ('/k ""{0}""' -f (Resolve-Path .
 
 ## Lighting and custom effects
 
+- **Settings → Turn lights off on shutdown and sleep** is on by default and also covers restart and sign-out. Lumos restores your saved lighting at startup, on wake or after a cancelled shutdown. A controller on standby power may relight on its own. Lumos never saves an off state to its firmware.
 - Select a different effect to preview it at full brightness. **Apply** changes the lights. **Cancel** returns to the active effect.
-- The **Library** contains 26 read-only designs. Open a card's **…** menu and choose **Duplicate** to make an editable copy in **My effects**.
-- Choose **New effect** to create a gradient wave, comet, pulse, sparkle, color fade, scanner, meteor rain, color wipe, collide or twinkle. Pick two to five colors and adjust the motion in the editor. Twinkle also supports a single color.
-- Choose **Export** from a card menu to save a JSON file. Use **Import effect...** on the Lighting page to load one. If a personal effect already has that ID, choose whether to replace it or keep a copy.
+- The **Library** shows the 38 built-in designs followed by your own effects. Open any card's **…** menu to **Edit**, **Duplicate**, or **Export...** (plus **Delete** for your own effects). Editing a built-in Library design lets you customize its colors and **Use Lighting color first** setting; edited Library cards show an **Edited** tag and add **Reset to default** in their menu.
+- Choose **New effect** to create a gradient wave, comet, pulse, sparkle, color fade, scanner, meteor rain, color wipe, collide, twinkle, ripple, heartbeat, aurora or fireflies. Pick two to five colors (or use **Suggest colors** for harmonious palettes) and adjust the motion in the editor. Twinkle and fireflies also support a single color.
+- Choose **Export...** from a card menu to save a JSON file (exporting an edited Library design includes its current colors). Use **Import effect...** on the Lighting page to load one. If a personal effect already has that ID, choose whether to replace it or keep a copy.
 
-Custom effects are data-only JSON files, one per effect, up to 64 KiB each. Lumos saves them in `%APPDATA%\Lumos\effects` and also reads `effects` beside the executable. See the [examples](samples/). The [Library reference files](samples/library/) use reserved IDs. Give a new design a fresh GUID.
+Custom effects are data-only JSON files, one per effect, up to 64 KiB each. Lumos saves user effects in `%APPDATA%\Lumos\effects`, Library color overrides in `%APPDATA%\Lumos\effects\overrides`, and also reads `effects` beside the executable. See the [examples](samples/). The [Library reference files](samples/library/) use reserved IDs. Give a new design a fresh GUID.
 
 ## Version, updates and problem reports
 

@@ -11,10 +11,28 @@ namespace Prism
     static class CustomFiles
     {
         const int Limit = 64 * 1024;
-        static readonly string Folder = Path.Combine(LumosData.Folder, "effects");
+        static string Folder { get { return Path.Combine(LumosData.Folder, "effects"); } }
+        internal static string OverridesFolder { get { return Path.Combine(Folder, "overrides"); } }
+
+        public static int MinColors(string type)
+        {
+            return type == "twinkle" || type == "fireflies" ? 1 : 2;
+        }
 
         public static void Reload(List<IEffect> effects)
         {
+            // Restore pristine Library definitions before applying overrides so a reset takes effect.
+            var defaults = new Dictionary<string, CustomEffect>(StringComparer.OrdinalIgnoreCase);
+            foreach (var item in LibraryEffects.Defaults()) defaults[item.Id] = item;
+            for (int i = 0; i < effects.Count; i++)
+            {
+                var lib = effects[i] as CustomEffect;
+                CustomEffect pristine;
+                if (lib != null && lib.IsLibrary && defaults.TryGetValue(lib.Id, out pristine))
+                    effects[i] = pristine;
+            }
+            ApplyLibraryOverrides(effects);
+
             effects.RemoveAll(e => e is CustomEffect && !((CustomEffect)e).IsLibrary);
             var ids = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "static", LibraryEffects.RetiredGalaxyId };
             foreach (var e in effects) ids.Add(e.Id);
@@ -106,9 +124,16 @@ namespace Prism
                 (direction != "forward" && direction != "backward") || !(data["usesPickedColor"] is bool))
                 throw new InvalidDataException("Invalid name, type, direction or picked color flag.");
             var stops = data["colors"] as object[];
-            int minimum = type == "twinkle" ? 1 : 2;
+            int minimum = MinColors(type);
             if (stops == null || stops.Length < minimum || stops.Length > 5)
                 throw new InvalidDataException("Expected " + minimum + " to 5 colors.");
+            var colors = ParseColors(stops);
+            return new CustomEffect(guid.ToString(), name.Trim(), type, colors, direction == "backward",
+                Number(data["size"], 0.1, 1), Number(data["speedFactor"], 0.25, 4), (bool)data["usesPickedColor"], path, library);
+        }
+
+        static Color[] ParseColors(object[] stops)
+        {
             var colors = new Color[stops.Length];
             for (int i = 0; i < stops.Length; i++)
             {
@@ -120,15 +145,99 @@ namespace Prism
                     throw new InvalidDataException("Expected #RRGGBB.");
                 colors[i] = Color.FromArgb(rgb >> 16, (rgb >> 8) & 255, rgb & 255);
             }
-            return new CustomEffect(guid.ToString(), name.Trim(), type, colors, direction == "backward",
-                Number(data["size"], 0.1, 1), Number(data["speedFactor"], 0.25, 4), (bool)data["usesPickedColor"], path, library);
+            return colors;
+        }
+
+        static void ApplyLibraryOverrides(List<IEffect> effects)
+        {
+            string dir = OverridesFolder;
+            if (!Directory.Exists(dir)) return;
+            var libraryIndex = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+            for (int i = 0; i < effects.Count; i++)
+            {
+                var lib = effects[i] as CustomEffect;
+                if (lib != null && lib.IsLibrary) libraryIndex[lib.Id] = i;
+            }
+            string[] files;
+            try { files = Directory.GetFiles(dir, "*.json"); }
+            catch (Exception ex) { Log.Problem(dir, ex.Message); return; }
+            Array.Sort(files, StringComparer.OrdinalIgnoreCase);
+            foreach (string path in files)
+            {
+                if (!string.Equals(Path.GetExtension(path), ".json", StringComparison.OrdinalIgnoreCase)) continue;
+                try
+                {
+                    string id = Path.GetFileNameWithoutExtension(path);
+                    int index;
+                    if (!libraryIndex.TryGetValue(id, out index))
+                        throw new InvalidDataException("Unknown Library effect ID.");
+                    var lib = (CustomEffect)effects[index];
+                    effects[index] = ReadOverride(path, lib);
+                }
+                catch (Exception ex)
+                {
+                    string message = ex.Message.Replace('\r', ' ').Replace('\n', ' ');
+                    Log.Problem("Library override " + path, message.Substring(0, Math.Min(message.Length, 200)));
+                }
+            }
+        }
+
+        static CustomEffect ReadOverride(string path, CustomEffect library)
+        {
+            string json;
+            using (var file = File.OpenRead(path))
+            {
+                if (file.Length > Limit) throw new InvalidDataException("File exceeds 64 KB.");
+                using (var reader = new StreamReader(file, new UTF8Encoding(false, true))) json = reader.ReadToEnd();
+            }
+            if (Encoding.UTF8.GetByteCount(json) > Limit) throw new InvalidDataException("File exceeds 64 KB.");
+            var parser = new JavaScriptSerializer { MaxJsonLength = Limit, RecursionLimit = 6 };
+            Dictionary<string, object> data;
+            try { data = parser.DeserializeObject(json) as Dictionary<string, object>; }
+            catch (ArgumentException) { throw new InvalidDataException("The file contains invalid JSON."); }
+            catch (InvalidOperationException) { throw new InvalidDataException("The file contains invalid JSON."); }
+            if (data == null) throw new InvalidDataException("Expected a JSON object.");
+            if (!data.ContainsKey("colors") || !data.ContainsKey("usesPickedColor") || !(data["usesPickedColor"] is bool))
+                throw new InvalidDataException("Expected colors and usesPickedColor.");
+            var stops = data["colors"] as object[];
+            int minimum = MinColors(library.Type);
+            if (stops == null || stops.Length < minimum || stops.Length > 5)
+                throw new InvalidDataException("Expected " + minimum + " to 5 colors.");
+            return library.WithColors(ParseColors(stops), (bool)data["usesPickedColor"], true);
+        }
+
+        internal static string OverridePath(string id)
+        {
+            return Path.Combine(OverridesFolder, id + ".json");
+        }
+
+        public static void SaveLibraryOverride(CustomEffect effect)
+        {
+            if (effect == null || !effect.IsLibrary)
+                throw new InvalidOperationException("Expected a Library effect.");
+            string path = OverridePath(effect.Id);
+            string json = new JavaScriptSerializer().Serialize(new {
+                colors = Array.ConvertAll(effect.Stops, Hex),
+                usesPickedColor = effect.UsesPickedColor
+            });
+            WriteJson(json, path, File.Exists(path));
+        }
+
+        public static void ResetLibraryOverride(string id)
+        {
+            string path = OverridePath(id);
+            if (File.Exists(path)) File.Delete(path);
         }
 
         public static string Hex(Color color) { return "#" + (color.ToArgb() & 0xffffff).ToString("X6"); }
 
         public static void Save(CustomEffect effect)
         {
-            if (effect.IsLibrary) throw new InvalidOperationException("Duplicate a Library effect before editing it.");
+            if (effect.IsLibrary)
+            {
+                SaveLibraryOverride(effect);
+                return;
+            }
             string path = effect.FilePath ?? Path.Combine(Folder, effect.Id + ".json");
             Write(effect, path, effect.FilePath != null);
         }
@@ -147,6 +256,11 @@ namespace Prism
                 direction = effect.Backward ? "backward" : "forward",
                 size = effect.Size, speedFactor = effect.SpeedFactor, usesPickedColor = effect.UsesPickedColor
             });
+            WriteJson(json, path, replace);
+        }
+
+        static void WriteJson(string json, string path, bool replace)
+        {
             Directory.CreateDirectory(Path.GetDirectoryName(path));
             string temp = path + "." + Guid.NewGuid().ToString("N") + ".tmp";
             File.WriteAllText(temp, json, new UTF8Encoding(false, true));

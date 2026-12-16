@@ -53,15 +53,9 @@ namespace Prism
 
         string CopyName(string original)
         {
-            for (int n = 1; ; n++)
-            {
-                string suffix = n == 1 ? " (copy)" : " (copy " + n + ")";
-                int length = Math.Min(original.Length, 40 - suffix.Length);
-                if (char.IsHighSurrogate(original[length - 1])) length--;
-                string candidate = original.Substring(0, length).TrimEnd() + suffix;
-                if (!softwareEffects.Exists(e => string.Equals(e.Name, candidate, StringComparison.OrdinalIgnoreCase)))
-                    return candidate;
-            }
+            var existing = new System.Collections.Generic.List<string>(softwareEffects.Count);
+            foreach (var effect in softwareEffects) existing.Add(effect.Name);
+            return EffectEditor.UniqueName(original, existing);
         }
 
         void ChooseExport(CustomEffect effect)

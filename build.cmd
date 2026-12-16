@@ -26,7 +26,7 @@ exit /b 0
 
 :test
 if not exist bin\test mkdir bin\test
-"%CSC%" /nologo /platform:x64 /target:exe /main:Prism.ProfileCheck /r:System.Management.dll /r:System.Web.Extensions.dll /out:bin\test\ProfileCheck.exe %SOURCES% tools\tests\ProfileCheck.cs tools\tests\CustomEffectCheck.cs || exit /b 1
+"%CSC%" /nologo /platform:x64 /target:exe /main:Prism.ProfileCheck /r:System.Management.dll /r:System.Web.Extensions.dll /out:bin\test\ProfileCheck.exe %SOURCES% tools\tests\ProfileCheck.cs tools\tests\CustomEffectCheck.cs tools\tests\PowerOffCheck.cs || exit /b 1
 bin\test\ProfileCheck.exe fresh || exit /b 1
 bin\test\ProfileCheck.exe legacy || exit /b 1
 bin\test\ProfileCheck.exe legacy-enabled || exit /b 1

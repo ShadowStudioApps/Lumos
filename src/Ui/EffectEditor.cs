@@ -8,7 +8,7 @@ namespace Prism
     sealed class EffectEditor : Form
     {
         static readonly string[] Titles = { "Gradient wave", "Comet", "Pulse", "Sparkle", "Color fade", "Scanner",
-            "Meteor rain", "Color wipe", "Collide", "Twinkle" };
+            "Meteor rain", "Color wipe", "Collide", "Twinkle", "Ripple", "Heartbeat", "Aurora", "Fireflies" };
         readonly Panel body = new Panel { BackColor = LumosTheme.Background };
         readonly Label zoneHint = LumosLayout.TextLabel("", LumosTheme.Muted, 9, false);
         readonly LumosPreview preview = new LumosPreview();
@@ -21,6 +21,7 @@ namespace Prism
         readonly LumosButton backward = new LumosButton { Text = "Backward" };
         readonly LumosButton add = new LumosButton { Text = "+ Add" };
         readonly LumosButton remove = new LumosButton { Text = "Remove last" };
+        readonly LumosButton suggest = new LumosButton { Text = "Suggest colors" };
         readonly LumosSlider size = new LumosSlider("Wave size", 90);
         readonly LumosSlider speed = new LumosSlider("Speed", 75);
         readonly List<Color> colors;
@@ -30,17 +31,21 @@ namespace Prism
         readonly Label error = LumosLayout.MakeBanner();
         readonly HashSet<string> names = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         bool automaticName;
+        readonly bool colorsOnly;
+        readonly CustomEffect librarySource;
         readonly int contentWidth;
         readonly bool compact;
         int type;
         public readonly string EffectId;
 
-        public EffectEditor(Settings settings, CustomEffect source, bool duplicate, IEnumerable<IEffect> existing, List<IDevice> devices, Settings configuration)
+        public EffectEditor(Settings settings, CustomEffect source, bool duplicate, IEnumerable<IEffect> existing, List<IDevice> devices, Settings configuration, bool colorsOnly = false)
         {
+            this.colorsOnly = colorsOnly && source != null && source.IsLibrary && !duplicate;
+            librarySource = this.colorsOnly ? source : null;
             bool edit = source != null && !duplicate;
             foreach (var effect in existing) names.Add(effect.Name.Trim());
             type = source == null ? 0 : Array.IndexOf(CustomEffect.Types, source.Type);
-            automaticName = !edit;
+            automaticName = source == null;
             EffectId = edit ? source.Id : Guid.NewGuid().ToString();
             path = edit ? source.FilePath : null;
             demoColor = settings.Color;
@@ -48,7 +53,7 @@ namespace Prism
             preview.Configure(devices, configuration);
             colors = new List<Color>(source == null ? new[] { Color.FromArgb(31, 218, 231),
                 Color.FromArgb(101, 80, 255), Color.FromArgb(239, 83, 181) } : source.Stops);
-            Text = edit ? "Edit effect" : duplicate ? "Duplicate effect" : "New effect";
+            Text = this.colorsOnly ? "Edit colors" : edit ? "Edit effect" : duplicate ? "Duplicate effect" : "New effect";
             AutoScaleMode = AutoScaleMode.None;
             StartPosition = FormStartPosition.CenterParent;
             FormBorderStyle = FormBorderStyle.None;
@@ -58,19 +63,20 @@ namespace Prism
             ForeColor = LumosTheme.Text;
             Padding = new Padding(1);
             Rectangle screen = Screen.FromPoint(Cursor.Position).WorkingArea;
-            ClientSize = new Size(Math.Min(Dpi.S(634), screen.Width), Math.Min(Dpi.S(699), screen.Height));
-            var scroll = new Panel { Dock = DockStyle.Fill, AutoScroll = true, BackColor = LumosTheme.Background };
-            DarkChrome.Scrollbars(scroll);
-            DarkChrome.Window(this);
+            int width = Math.Min(Dpi.S(634), screen.Width);
             // Reserve a vertical scrollbar even before the form has a handle.
-            contentWidth = Math.Max(354, Math.Min(566, (int)(ClientSize.Width / Dpi.Scale) - 68));
+            contentWidth = Math.Max(354, Math.Min(566, (int)(width / Dpi.Scale) - 68));
             compact = contentWidth < 562;
             int columns = compact ? (contentWidth >= 454 ? 4 : 3) : 5;
             int typeRows = (types.Length + columns - 1) / columns;
             int extra = (typeRows - 1) * 42;
-            int controlsY = 402 + extra;
-            int directionY = 503 + extra + (compact ? 88 : 0);
-            int buttonsY = directionY + (compact ? 164 : 126);
+            int controlsY = this.colorsOnly ? 348 : 402 + extra;
+            int directionY = controlsY + (compact ? 214 : 138);
+            int buttonsY = this.colorsOnly ? directionY : directionY + (compact ? 164 : 126);
+            ClientSize = new Size(width, Math.Min(Dpi.S(this.colorsOnly ? buttonsY + 62 : 699), screen.Height));
+            var scroll = new Panel { Dock = DockStyle.Fill, AutoScroll = true, BackColor = LumosTheme.Background };
+            DarkChrome.Scrollbars(scroll);
+            DarkChrome.Window(this);
             body.Size = new Size(Dpi.S(contentWidth + 46), Dpi.S(buttonsY + 60));
             scroll.Controls.Add(body);
             Controls.Add(scroll);
@@ -86,45 +92,66 @@ namespace Prism
             zoneHint.MaximumSize = new Size(Dpi.S(contentWidth), 0);
             Put(zoneHint, 24, 263, contentWidth, 36);
             LabelAt("Name", 24, 309);
-            var field = new LumosCard { BackColor = LumosTheme.Field };
-            Put(field, 108, 300, contentWidth - 84, 36);
-            nameBox.SetBounds(Dpi.S(10), Dpi.S(8), Dpi.S(contentWidth - 104), Dpi.S(22));
-            field.Controls.Add(nameBox);
-            nameBox.Text = edit ? source.Name : DefaultName();
-            nameBox.TextChanged += NameChangedByUser;
-
-            // Give the first column extra space for Gradient wave.
-            int cell = (contentWidth + 6 - 20) / columns;
-            for (int i = 0; i < types.Length; i++)
+            if (this.colorsOnly)
             {
-                int index = i;
-                types[i] = new LumosButton { Text = Titles[i] };
-                int column = i % columns;
-                int left = column * cell + (column == 0 ? 0 : 20);
-                int right = column == columns - 1 ? contentWidth : (column + 1) * cell + 14;
-                Put(types[i], 24 + left, 348 + (i / columns) * 42, right - left, 36);
-                types[i].Click += delegate
+                var nameLabel = LumosLayout.TextLabel(source.Name, LumosTheme.Text, 10, false);
+                nameLabel.UseMnemonic = false;
+                nameLabel.AutoSize = false;
+                nameLabel.AutoEllipsis = true;
+                Put(nameLabel, 108, 309, contentWidth - 84, 24);
+            }
+            else
+            {
+                var field = new LumosCard { BackColor = LumosTheme.Field };
+                Put(field, 108, 300, contentWidth - 84, 36);
+                nameBox.SetBounds(Dpi.S(10), Dpi.S(8), Dpi.S(contentWidth - 104), Dpi.S(22));
+                field.Controls.Add(nameBox);
+                nameBox.Text = edit ? source.Name : duplicate ? UniqueName(source.Name, names) : DefaultName();
+                nameBox.TextChanged += NameChangedByUser;
+
+                // Give the first column extra space for Gradient wave.
+                int cell = (contentWidth + 6 - 20) / columns;
+                for (int i = 0; i < types.Length; i++)
                 {
-                    type = index;
-                    if (colors.Count == 1 && CustomEffect.Types[type] != "twinkle")
-                        colors.Add(colors[0]);
-                    if (automaticName)
+                    int index = i;
+                    types[i] = new LumosButton { Text = Titles[i] };
+                    int column = i % columns;
+                    int left = column * cell + (column == 0 ? 0 : 20);
+                    int right = column == columns - 1 ? contentWidth : (column + 1) * cell + 14;
+                    Put(types[i], 24 + left, 348 + (i / columns) * 42, right - left, 36);
+                    types[i].Click += delegate
                     {
-                        nameBox.TextChanged -= NameChangedByUser;
-                        nameBox.Text = DefaultName();
-                        nameBox.TextChanged += NameChangedByUser;
-                    }
-                    UpdatePreview();
-                };
+                        type = index;
+                        if (colors.Count < CustomFiles.MinColors(CustomEffect.Types[type]))
+                            colors.Add(colors[0]);
+                        if (automaticName)
+                        {
+                            nameBox.TextChanged -= NameChangedByUser;
+                            nameBox.Text = DefaultName();
+                            nameBox.TextChanged += NameChangedByUser;
+                        }
+                        UpdatePreview();
+                    };
+                }
             }
             LabelAt("Color stops", 24, controlsY + 7);
-            Put(add, 130, controlsY, 73, 32);
-            Put(remove, 210, controlsY, 112, 32);
-            Put(picked, compact ? 24 : 360, controlsY + (compact ? 38 : -3), 226, 38);
+            int stopButtonsY = compact ? controlsY + 30 : controlsY;
+            Put(add, compact ? 24 : 130, stopButtonsY, 73, 32);
+            Put(remove, compact ? 104 : 210, stopButtonsY, 112, 32);
+            Put(suggest, compact ? 223 : 329, stopButtonsY, 134, 32);
+            Put(picked, 24, stopButtonsY + 38, 236, 38);
             picked.Selected = source != null && source.UsesPickedColor;
             picked.Click += delegate { picked.Selected = !picked.Selected; UpdatePreview(); };
             add.Click += delegate { Pick(colors.Count); };
             remove.Click += delegate { colors.RemoveAt(colors.Count - 1); UpdatePreview(); };
+            var suggestMenu = new ContextMenuStrip { Renderer = new ToolStripProfessionalRenderer(new SuggestMenuColors()),
+                ForeColor = LumosTheme.Text, ShowImageMargin = false, Font = Font };
+            suggestMenu.Items.Add("Analogous", null, delegate { ApplyHarmony(HarmonyMode.Analogous); });
+            suggestMenu.Items.Add("Complementary", null, delegate { ApplyHarmony(HarmonyMode.Complementary); });
+            suggestMenu.Items.Add("Triad", null, delegate { ApplyHarmony(HarmonyMode.Triad); });
+            suggestMenu.Items.Add("Split-complementary", null, delegate { ApplyHarmony(HarmonyMode.SplitComplementary); });
+            Disposed += delegate { suggestMenu.Dispose(); };
+            suggest.Click += delegate { suggestMenu.Show(suggest, 0, suggest.Height); };
             for (int i = 0; i < swatches.Length; i++)
             {
                 int index = i;
@@ -132,23 +159,26 @@ namespace Prism
                 swatches[i].Click += delegate { Pick(index); };
                 int perRow = compact ? 3 : 5;
                 int step = (contentWidth + 8) / perRow;
-                Put(swatches[i], 24 + step * (i % perRow), controlsY + (compact ? 82 : 42) + 48 * (i / perRow), step - 8, 40);
+                Put(swatches[i], 24 + step * (i % perRow), stopButtonsY + 82 + 48 * (i / perRow), step - 8, 40);
             }
 
-            LabelAt("Direction", 24, directionY + 9);
-            Put(forward, 121, directionY, 110, 36);
-            Put(backward, 238, directionY, 110, 36);
-            backward.Selected = source != null && source.Backward;
-            forward.Click += delegate { backward.Selected = false; UpdatePreview(); };
-            backward.Click += delegate { backward.Selected = true; UpdatePreview(); };
-            Put(size, 24, directionY + 54, compact ? contentWidth : 262, 40);
-            Put(speed, 24, directionY + (compact ? 102 : 54), contentWidth, 40);
-            size.FormatValue = n => (n + 10) + "%";
-            speed.FormatValue = n => ((n + 5) / 20.0).ToString("0.00") + "\u00d7";
-            size.Value = source == null ? 90 : (int)Math.Round(source.Size * 100) - 10;
-            speed.Value = source == null ? 15 : (int)Math.Round(source.SpeedFactor * 20) - 5;
-            size.ValueChanged += delegate { UpdatePreview(); };
-            speed.ValueChanged += delegate { UpdatePreview(); };
+            if (!this.colorsOnly)
+            {
+                LabelAt("Direction", 24, directionY + 9);
+                Put(forward, 121, directionY, 110, 36);
+                Put(backward, 238, directionY, 110, 36);
+                backward.Selected = source != null && source.Backward;
+                forward.Click += delegate { backward.Selected = false; UpdatePreview(); };
+                backward.Click += delegate { backward.Selected = true; UpdatePreview(); };
+                Put(size, 24, directionY + 54, compact ? contentWidth : 262, 40);
+                Put(speed, 24, directionY + (compact ? 102 : 54), contentWidth, 40);
+                size.FormatValue = n => (n + 10) + "%";
+                speed.FormatValue = n => ((n + 5) / 20.0).ToString("0.00") + "\u00d7";
+                size.Value = source == null ? 90 : (int)Math.Round(source.Size * 100) - 10;
+                speed.Value = source == null ? 15 : (int)Math.Round(source.SpeedFactor * 20) - 5;
+                size.ValueChanged += delegate { UpdatePreview(); };
+                speed.ValueChanged += delegate { UpdatePreview(); };
+            }
 
             var cancel = new LumosButton { Text = "Cancel", DialogResult = DialogResult.Cancel };
             var save = new LumosButton { Text = "Save effect", Selected = true };
@@ -158,7 +188,7 @@ namespace Prism
             CancelButton = cancel;
             save.Click += delegate { SaveEffect(); };
             UpdatePreview();
-            ActiveControl = nameBox;
+            ActiveControl = this.colorsOnly ? (Control)save : nameBox;
         }
 
         void Put(Control control, int x, int y, int width, int height)
@@ -183,18 +213,52 @@ namespace Prism
             UpdatePreview();
         }
 
+        void ApplyHarmony(HarmonyMode mode)
+        {
+            if (colors.Count <= 1) return;
+            Color baseColor = picked.Selected ? demoColor : colors[0];
+            Color[] suggested = Harmony.Suggest(baseColor, mode, colors.Count);
+            for (int i = 1; i < colors.Count; i++) colors[i] = suggested[i];
+            UpdatePreview();
+        }
+
         void NameChangedByUser(object sender, EventArgs args)
         {
             automaticName = false;
             UpdatePreview();
         }
 
+        internal bool CanAddColor { get { return add.Enabled; } }
+        internal bool CanRemoveColor { get { return remove.Enabled; } }
+        internal int ColorCount { get { return colors.Count; } }
+
+        internal static string UniqueName(string baseName, IEnumerable<string> existingNames)
+        {
+            var taken = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            foreach (string item in existingNames)
+                if (!string.IsNullOrWhiteSpace(item)) taken.Add(item.Trim());
+            string clean = string.IsNullOrWhiteSpace(baseName) ? "Effect" : baseName.Trim();
+            clean = TrimLength(clean, 40);
+            if (!taken.Contains(clean)) return clean;
+            for (int number = 2; ; number++)
+            {
+                string suffix = " " + number;
+                string candidate = TrimLength(clean, 40 - suffix.Length).TrimEnd() + suffix;
+                if (!taken.Contains(candidate)) return candidate;
+            }
+        }
+
+        static string TrimLength(string text, int maxLength)
+        {
+            if (text.Length <= maxLength) return text;
+            int length = maxLength;
+            if (length > 0 && char.IsHighSurrogate(text[length - 1])) length--;
+            return text.Substring(0, length);
+        }
+
         string DefaultName()
         {
-            string prefix = Titles[type] + " ";
-            int number = 1;
-            while (names.Contains(prefix + number)) number++;
-            return prefix + number;
+            return UniqueName(Titles[type], names);
         }
 
         string EffectName()
@@ -219,34 +283,45 @@ namespace Prism
 
         CustomEffect Snapshot()
         {
+            if (colorsOnly) return librarySource.WithColors(colors.ToArray(), picked.Selected, true);
             return new CustomEffect(EffectId, EffectName(), CustomEffect.Types[type], colors.ToArray(),
                 backward.Selected, (size.Value + 10) / 100.0, (speed.Value + 5) / 20.0, picked.Selected, path);
         }
 
         void UpdatePreview()
         {
-            for (int i = 0; i < types.Length; i++) types[i].Selected = type == i;
-            forward.Selected = !backward.Selected;
             string kind = CustomEffect.Types[type];
-            bool hasSize = kind != "pulse" && kind != "sparkle" && kind != "fade";
-            size.Visible = hasSize;
-            bool split = hasSize && !compact;
-            speed.Left = Dpi.S(split ? 321 : 24);
-            speed.Width = Dpi.S(split ? contentWidth - 297 : contentWidth);
-            speed.Top = size.Top + Dpi.S(compact && hasSize ? 48 : 0);
-            size.Text = kind == "gradient" ? "Wave size" : kind == "wipe" ? "Edge softness" :
-                kind == "collide" ? "Burst width" : kind == "twinkle" ? "Star duration" : "Tail length";
+            if (!colorsOnly)
+            {
+                for (int i = 0; i < types.Length; i++) types[i].Selected = type == i;
+                forward.Selected = !backward.Selected;
+                bool hasSize = kind != "pulse" && kind != "sparkle" && kind != "fade";
+                size.Visible = hasSize;
+                bool split = hasSize && !compact;
+                speed.Left = Dpi.S(split ? 321 : 24);
+                speed.Width = Dpi.S(split ? contentWidth - 297 : contentWidth);
+                speed.Top = size.Top + Dpi.S(compact && hasSize ? 48 : 0);
+                size.Text = kind == "gradient" ? "Wave size" : kind == "wipe" ? "Edge softness" :
+                    kind == "collide" ? "Burst width" : kind == "twinkle" ? "Star duration" :
+                    kind == "ripple" ? "Ring width" : kind == "heartbeat" ? "Pulse spread" :
+                    kind == "aurora" ? "Band width" : kind == "fireflies" ? "Glow width" : "Tail length";
+            }
             switch (kind)
             {
                 case "meteor": zoneHint.Text = "Single-zone devices follow the lead meteor."; break;
                 case "wipe": zoneHint.Text = "Single-zone devices fade between wipe colors."; break;
                 case "collide": zoneHint.Text = "Single-zone devices brighten as the heads meet."; break;
                 case "twinkle": zoneHint.Text = "Single-zone devices show one twinkling star."; break;
+                case "ripple": zoneHint.Text = "Single-zone devices pulse as each ring spreads."; break;
+                case "heartbeat": zoneHint.Text = "Single-zone devices beat with the strip."; break;
+                case "aurora": zoneHint.Text = "Single-zone devices drift through the aurora bands."; break;
+                case "fireflies": zoneHint.Text = "Single-zone devices glow with passing fireflies."; break;
                 case "scanner": zoneHint.Text = "Single-zone devices such as the GPU follow the scanner head color."; break;
                 default: zoneHint.Text = "Single-zone devices such as the GPU use the middle of the strip."; break;
             }
             add.Enabled = colors.Count < 5;
-            remove.Enabled = colors.Count > (kind == "twinkle" ? 1 : 2);
+            remove.Enabled = colors.Count > CustomFiles.MinColors(kind);
+            suggest.Enabled = colors.Count > 1;
             for (int i = 0; i < swatches.Length; i++)
             {
                 var button = swatches[i];
@@ -273,6 +348,14 @@ namespace Prism
                 return;
             }
             DialogResult = DialogResult.OK;
+        }
+
+        sealed class SuggestMenuColors : ProfessionalColorTable
+        {
+            public override Color ToolStripDropDownBackground { get { return LumosTheme.Surface; } }
+            public override Color MenuBorder { get { return LumosTheme.Border; } }
+            public override Color MenuItemBorder { get { return LumosTheme.Accent; } }
+            public override Color MenuItemSelected { get { return LumosTheme.Selection; } }
         }
     }
 }

@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Security.Principal;
 using System.Threading;
+using System.Threading.Tasks;
 
 namespace Prism
 {
@@ -41,8 +42,11 @@ namespace Prism
         bool needDetect = true;
         bool disposed;
         public bool RetryPending { get; private set; }
+        readonly List<PowerOff> closing = new List<PowerOff>();
+        object powerRequest;
+        public bool PoweringDown { get { return Volatile.Read(ref powerRequest) != null; } }
         HashSet<string> enabledExperimental = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-        readonly EffectEngine engine = new EffectEngine();
+        EffectEngine engine = new EffectEngine();
         List<IEffect> effects;
         public readonly CodePlugins Plugins;
 
@@ -123,6 +127,42 @@ namespace Prism
             lock (sync) needDetect = true;
         }
 
+        public void PowerDown(string reason)
+        {
+            var request = new object();
+            if (Interlocked.CompareExchange(ref powerRequest, request, null) != null) return;
+            const int budget = 1800;
+            var clock = System.Diagnostics.Stopwatch.StartNew();
+            // Bound the entire operation, including the lock if a scan is in progress.
+            try
+            {
+                var start = Task.Factory.StartNew(delegate
+                {
+                    lock (sync)
+                    {
+                        if (disposed || Volatile.Read(ref powerRequest) != request) return new PowerOff[0];
+                        needDetect = true;
+                        var jobs = PowerOff.Start(engine, devices);
+                        closing.AddRange(jobs);
+                        // A blocked writer stays with its stopped generation. A fresh
+                        // engine can resume the other devices without waiting for it.
+                        if (engine.Running) engine = new EffectEngine();
+                        return jobs;
+                    }
+                }, TaskCreationOptions.LongRunning);
+                string result = start.Wait(budget)
+                    ? PowerOff.Wait(start.Result, Math.Max(0, budget - (int)clock.ElapsedMilliseconds))
+                    : "device access timed out";
+                Log.Info(reason + " - lights off: " + result);
+            }
+            catch (Exception ex) { Log.Warn(reason + " - lights off failed: " + ex.GetBaseException().Message); }
+        }
+
+        public void Resume()
+        {
+            Interlocked.Exchange(ref powerRequest, null);
+        }
+
         void Detect(Settings s)
         {
             CloseDevices();
@@ -130,6 +170,7 @@ namespace Prism
             enabledExperimental = new HashSet<string>(s.EnabledExperimental, StringComparer.OrdinalIgnoreCase);
             var excluded = new HashSet<string>(s.ExcludedDevices, StringComparer.OrdinalIgnoreCase);
 
+            closing.RemoveAll(job => !job.Busy);
             var report = new DetectReport();
             var entries = DeviceDatabase.Load(report.Problems);
             var drivers = Plugins.Drivers;
@@ -149,6 +190,12 @@ namespace Prism
                 {
                     // Excluded by the user: never probed, never written to.
                     report.Excluded.Add(entry);
+                    continue;
+                }
+                if (closing.Exists(job => job.Busy && (job.EntryId == null || job.EntryId == entry.Id)))
+                {
+                    errors[entry.Name] = "Waiting for the previous connection to close.";
+                    report.Failed[entry.Name] = entry;
                     continue;
                 }
                 if (driver.NeedsAdministrator && !context.IsAdmin)
@@ -200,7 +247,7 @@ namespace Prism
         {
             lock (sync)
             {
-                if (disposed) return false;
+                if (disposed || PoweringDown) return false;
                 RetryPending = false;
                 // A writer keeps retrying and can clear a transient failure before
                 // this poll. Only sustained hard failures request a new connection.
@@ -217,6 +264,7 @@ namespace Prism
                 bool redetect = needDetect || (errors.Count > 0 && DateTime.UtcNow - lastDetect > TimeSpan.FromSeconds(15));
                 if ((redetect || fx == null || engine.Current != fx) && !StopWorkers()) return false;
                 if (redetect) Detect(s);
+                if (PoweringDown) return false;
 
                 if (fx != null)
                 {
@@ -263,7 +311,7 @@ namespace Prism
         {
             lock (sync)
             {
-                if (disposed || !StopWorkers()) return;
+                if (disposed || PoweringDown || !StopWorkers()) return;
                 foreach (var d in devices.ToArray())
                 {
                     if (d == only) Run(d, false, Effect.Static, r, g, b, 255, 0, "RGB");
@@ -316,6 +364,9 @@ namespace Prism
 
         public void Dispose()
         {
+            // A confirmed session end must not wait again for a stalled driver.
+            // The shutdown workers own the connections until process exit.
+            if (PoweringDown) return;
             lock (sync)
             {
                 if (disposed) return;

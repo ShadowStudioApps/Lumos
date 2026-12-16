@@ -19,6 +19,7 @@ namespace Prism
         public bool Off;
         public bool AllowCodePlugins;
         public bool AutoUpdates;
+        public bool OffOnPowerDown = true;
         public long LastUpdateCheckUtcTicks;
         // Id of a software effect (Effects\*); empty = the hardware effect above.
         public string SoftwareEffect = "";
@@ -114,6 +115,7 @@ namespace Prism
                         case "speed":
                             if (int.TryParse(v, out n)) s.Speed = Math.Max(0, Math.Min(9, n));
                             break;
+                        case "offOnPowerDown": s.OffOnPowerDown = v != "0"; break;
                         case "autoUpdates": s.AutoUpdates = v == "1"; break;
                         case "lastUpdateCheckUtc":
                             long ticks;
@@ -193,6 +195,7 @@ namespace Prism
                 "color=" + (Color.ToArgb() & 0xFFFFFF).ToString("X6"),
                 "brightness=" + Brightness,
                 "speed=" + Speed,
+                "offOnPowerDown=" + (OffOnPowerDown ? "1" : "0"),
                 "autoUpdates=" + (AutoUpdates ? "1" : "0"),
                 "lastUpdateCheckUtc=" + LastUpdateCheckUtcTicks.ToString(CultureInfo.InvariantCulture),
                 "plugins=" + (AllowCodePlugins ? "1" : "0"),
@@ -277,7 +280,7 @@ namespace Prism
             powerButton.Click += delegate { DisplaySettings.Off = !DisplaySettings.Off; Changed(); };
             autostart.Click += delegate { SetAutostart(!autostart.Selected); };
             debounce.Tick += delegate { debounce.Stop(); ApplyNow(); };
-            retry.Tick += delegate { if (lighting.HasErrors) ApplyNow(); };
+            retry.Tick += delegate { if (!lighting.PoweringDown && lighting.HasErrors) ApplyNow(); };
             retry.Start();
 
             var menu = new ContextMenuStrip();
@@ -335,8 +338,13 @@ namespace Prism
 
         void OnPowerModeChanged(object sender, PowerModeChangedEventArgs e)
         {
-            if (e.Mode == PowerModes.Suspend) Log.Info("PC going to sleep");
+            if (e.Mode == PowerModes.Suspend)
+            {
+                if (settings.OffOnPowerDown) lighting.PowerDown("Sleep");
+                else Log.Info("PC going to sleep");
+            }
             if (e.Mode != PowerModes.Resume) return;
+            lighting.Resume();
             Log.Info("PC woke up");
             BeginInvoke(new Action(delegate
             {
@@ -352,7 +360,7 @@ namespace Prism
             {
                 timer.Stop();
                 timer.Dispose();
-                if (IsDisposed || Disposing) return;
+                if (IsDisposed || Disposing || lighting.PoweringDown) return;
                 Log.Info(string.Format("Reapplying lighting ({0}, {1} s retry)", reason, delayMs / 1000));
                 lighting.Redetect();
                 ApplyNow();
@@ -445,6 +453,7 @@ namespace Prism
 
         void ApplyNow()
         {
+            if (lighting.PoweringDown) return;
             ShowApplyResult(lighting.Apply(settings));
             try { settings.Save(); }
             catch (Exception ex) { LumosLayout.SetBanner(status, "Settings not saved: " + ex.Message); Log.Problem("Settings", ex.Message); }

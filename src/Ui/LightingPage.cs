@@ -17,7 +17,7 @@ namespace Prism
         Panel titleBar;
         Panel pageHost;
         TableLayoutPanel adjustments;
-        TableLayoutPanel effectGrid, libraryGrid, myGrid;
+        TableLayoutPanel effectGrid, libraryGrid;
         Panel effectList;
         Control colorControls;
         Control sliderControls;
@@ -202,8 +202,6 @@ namespace Prism
             effectGrid = AddGrid(rows);
             LumosLayout.AddBlock(rows, LumosLayout.SectionHeading("Library"));
             libraryGrid = AddGrid(rows);
-            LumosLayout.AddBlock(rows, LumosLayout.SectionHeading("My effects"));
-            myGrid = AddGrid(rows);
             BuildEffectCards();
 
             LumosLayout.AddBlock(rows, LumosLayout.SectionHeading("Adjustments"));
@@ -298,7 +296,7 @@ namespace Prism
 
         void BuildEffectCards()
         {
-            var grids = new[] { effectGrid, libraryGrid, myGrid };
+            var grids = new[] { effectGrid, libraryGrid };
             foreach (var grid in grids)
             {
                 grid.SuspendLayout();
@@ -310,14 +308,20 @@ namespace Prism
             {
                 if (string.IsNullOrEmpty(effect.Id)) continue;
                 var custom = effect as CustomEffect;
-                var grid = custom == null ? effectGrid : custom.IsLibrary ? libraryGrid : myGrid;
-                AddEffect(grid, effect.Id, effect.Name, EffectGlyph(effect), custom);
+                if (custom == null) AddEffect(effectGrid, effect.Id, effect.Name, EffectGlyph(effect));
+                else if (custom.IsLibrary) AddEffect(libraryGrid, effect.Id, effect.Name, EffectGlyph(effect), custom);
             }
-            int index = myGrid.Controls.Count;
+            foreach (var effect in softwareEffects)
+            {
+                var custom = effect as CustomEffect;
+                if (custom != null && !custom.IsLibrary)
+                    AddEffect(libraryGrid, effect.Id, effect.Name, EffectGlyph(effect), custom);
+            }
+            int index = libraryGrid.Controls.Count;
             var create = new LumosButton { Text = "New effect", Glyph = "\uE710", Height = Dpi.S(54), Dock = DockStyle.Fill,
-                Margin = EffectCardMargin(index, myGrid.ColumnCount) };
+                Margin = EffectCardMargin(index, libraryGrid.ColumnCount) };
             create.Click += delegate { EditCustom(null, false); };
-            myGrid.Controls.Add(create, index % myGrid.ColumnCount, index / myGrid.ColumnCount);
+            libraryGrid.Controls.Add(create, index % libraryGrid.ColumnCount, index / libraryGrid.ColumnCount);
             foreach (var grid in grids) grid.ResumeLayout();
             Guid missing;
             if (!effectCards.ContainsKey(settings.SoftwareEffect) && Guid.TryParse(settings.SoftwareEffect, out missing))
@@ -330,7 +334,8 @@ namespace Prism
         void EditCustom(CustomEffect source, bool duplicate)
         {
             string id;
-            using (var editor = new EffectEditor(DisplaySettings, source, duplicate, softwareEffects, lighting.Devices, settings))
+            bool colorsOnly = source != null && source.IsLibrary && !duplicate;
+            using (var editor = new EffectEditor(DisplaySettings, source, duplicate, softwareEffects, lighting.Devices, settings, colorsOnly))
             {
                 preview.SetPaused(true);
                 try { if (editor.ShowDialog(this) != DialogResult.OK) return; }
@@ -345,13 +350,23 @@ namespace Prism
             string previous = settings.SoftwareEffect;
             CustomFiles.Reload(softwareEffects);
             // A catalog refresh recreates even unchanged effects. Preserve identity
-            // so selecting the running card still returns to immediate adjustments.
+            // so selecting the running card still returns to immediate adjustments,
+            // and apply immediately when the currently active effect itself changed.
             var active = activeEffect as CustomEffect;
+            bool activeChanged = false;
             if (active != null)
             {
                 int index = softwareEffects.FindIndex(e => IsEffect(e.Id, active.Id));
-                if (index >= 0 && active.SameDefinition(softwareEffects[index] as CustomEffect))
-                    softwareEffects[index] = active;
+                if (index >= 0)
+                {
+                    var updated = softwareEffects[index] as CustomEffect;
+                    if (active.SameDefinition(updated)) softwareEffects[index] = active;
+                    else
+                    {
+                        activeEffect = updated;
+                        activeChanged = true;
+                    }
+                }
             }
             BuildEffectCards();
             if (!IsEffect(previous, settings.SoftwareEffect))
@@ -360,6 +375,16 @@ namespace Prism
                 activeEffect = null;
                 CancelPreview();
                 ApplyNow();
+            }
+            else if (activeChanged)
+            {
+                lighting.UseEffects(softwareEffects);
+                if (selected != null && IsEffect(selected, activeEffect.Id)) draft = null;
+                ApplyNow();
+                if (selected != null && !IsEffect(selected, activeEffect.Id)) SelectPreview(selected);
+                else if (draft != null && !effectCards.ContainsKey(draft.SoftwareEffect)) CancelPreview();
+                else UpdateLightingControls();
+                return;
             }
             if (selected != null) SelectPreview(selected);
             else if (draft != null && !effectCards.ContainsKey(draft.SoftwareEffect)) CancelPreview();
@@ -428,6 +453,7 @@ namespace Prism
         {
             if (effect.IsLibrary) card.Palette = effect.Stops;
             else card.Swatch = effect.Stops[0];
+            card.Edited = effect.IsLibrary && effect.IsEdited;
             var more = new LumosButton { Text = "\uE712", Caption = true, AccessibleName = "Options for " + effect.Name,
                 Size = new Size(Dpi.S(32), Dpi.S(32)) };
             Action align = delegate {
@@ -439,7 +465,16 @@ namespace Prism
             card.Invalidated += delegate { align(); };
             align();
             var menu = new ContextMenuStrip { BackColor = LumosTheme.Surface, ForeColor = LumosTheme.Text, ShowImageMargin = false };
-            if (!effect.IsLibrary) menu.Items.Add("Edit", null, delegate { EditCustom(effect, false); });
+            menu.Items.Add("Edit", null, delegate { EditCustom(effect, false); });
+            if (effect.IsLibrary && effect.IsEdited)
+            {
+                menu.Items.Add("Reset to default", null, delegate
+                {
+                    try { CustomFiles.ResetLibraryOverride(effect.Id); }
+                    catch (Exception ex) { LumosLayout.SetBanner(status, "Could not reset effect: " + ex.Message); return; }
+                    RefreshCustom(effect.Id);
+                });
+            }
             menu.Items.Add("Duplicate", null, delegate
             {
                 if (effect.IsLibrary) DuplicateLibrary(effect);
@@ -586,6 +621,28 @@ namespace Prism
 
         protected override void WndProc(ref Message message)
         {
+            // The main window receives these broadcasts even when hidden in the tray.
+            // Keep the form and tray alive until Windows confirms the session end.
+            if (message.Msg == 0x11 /* WM_QUERYENDSESSION */)
+            {
+                if (settings.OffOnPowerDown) lighting.PowerDown("Session ending");
+                message.Result = new IntPtr(1);
+                return;
+            }
+            if (message.Msg == 0x16 /* WM_ENDSESSION */ && message.WParam == IntPtr.Zero)
+            {
+                if (lighting.PoweringDown)
+                {
+                    lighting.Resume();
+                    BeginInvoke(new Action(delegate
+                    {
+                        if (!IsDisposed && !Disposing && !lighting.PoweringDown)
+                            ShowApplyResult(lighting.Apply(settings));
+                    }));
+                }
+                message.Result = IntPtr.Zero;
+                return;
+            }
             // Retain shell commands but give the custom title bar the entire window.
             if (message.Msg == 0x83 /* WM_NCCALCSIZE */)
             {

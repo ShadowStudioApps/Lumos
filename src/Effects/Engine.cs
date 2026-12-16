@@ -148,6 +148,18 @@ namespace Prism
             return true;
         }
 
+        // After Stop requests termination the watchdog cannot launch new writers.
+        // A timed-out driver must finish its last write before that device goes dark.
+        internal Thread WriterFor(IDevice device)
+        {
+            lock (sync)
+            {
+                foreach (var slot in slots)
+                    if (ReferenceEquals(slot.Device, device)) return slot.Thread;
+                return null;
+            }
+        }
+
         void FrameLoop()
         {
             IEffect fx = effect;

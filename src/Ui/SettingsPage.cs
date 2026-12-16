@@ -27,6 +27,26 @@ namespace Prism
             autostart.Width = Dpi.S(104);
             LumosLayout.AddBlock(rows, SettingsCard("Start with Windows", "Launch Lumos in the tray when you sign in.", autostart));
 
+            const string powerLabel = "Turn lights off on shutdown and sleep";
+            var power = new LumosButton { Switch = true, Width = Dpi.S(104),
+                AccessibleRole = AccessibleRole.CheckButton, AccessibleName = powerLabel,
+                Selected = settings.OffOnPowerDown, Text = settings.OffOnPowerDown ? "On" : "Off" };
+            power.Click += delegate
+            {
+                settings.OffOnPowerDown = !settings.OffOnPowerDown;
+                try { settings.Save(); }
+                catch (Exception ex)
+                {
+                    settings.OffOnPowerDown = !settings.OffOnPowerDown;
+                    LumosLayout.SetBanner(settingsStatus, "Could not save power settings: " + ex.Message);
+                    return;
+                }
+                power.Selected = settings.OffOnPowerDown;
+                power.Text = power.Selected ? "On" : "Off";
+            };
+            LumosLayout.AddBlock(rows, SettingsCard(powerLabel,
+                "Also applies on restart and sign-out. Your saved lighting returns on startup or wake.", power));
+
             LumosLayout.AddBlock(rows, LumosLayout.SectionHeading("Code plugins"));
             LumosLayout.AddBlock(rows, PluginCard());
 

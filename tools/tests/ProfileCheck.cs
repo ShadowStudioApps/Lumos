@@ -100,10 +100,12 @@ namespace Prism
                     Check(!Directory.Exists(lumos), "no Lumos folder before the first run");
                     Check(!LumosData.MigrateFromPrism(), "nothing to migrate on a fresh profile");
                     Check(!Settings.Load().AllowCodePlugins, "plugins default to off");
+                    Check(Settings.Load().OffOnPowerDown, "shutdown setting defaults on for a fresh profile");
                     if (LumosData.IsTest && !string.Equals(LumosData.AppData, real, StringComparison.OrdinalIgnoreCase))
                     {
                         CheckUpdatesAndReports();
                         CustomEffectCheck.Run(Check);
+                        PowerOffCheck.Run(Check);
                     }
                 }
                 else
@@ -123,6 +125,7 @@ namespace Prism
                     Check(File.Exists(Path.Combine(lumos, "logs", "prism.log")), "logs are copied");
                     Check(File.Exists(Path.Combine(legacy, "settings.ini")), "the old Prism folder is left intact");
                     Check(!Settings.Load().AllowCodePlugins, "Settings.Load reports plugins off");
+                    Check(Settings.Load().OffOnPowerDown, "shutdown setting defaults on with legacy settings");
                     Check(!LumosData.MigrateFromPrism(), "a second run does not migrate again");
                 }
             }

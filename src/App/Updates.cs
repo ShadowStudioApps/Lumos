@@ -78,15 +78,14 @@ namespace Prism
 
         public static async Task<string> CheckAsync()
         {
+            // HttpWebRequest captures the protocol at creation. GitHub needs TLS 1.2 alone.
+            ServicePointManager.SecurityProtocol = SecurityProtocolType.Tls12;
             var request = (HttpWebRequest)WebRequest.Create(Endpoint);
             request.UserAgent = "Lumos";
             request.AllowAutoRedirect = false;
             request.Timeout = request.ReadWriteTimeout = 10000;
             var check = Task.Run(delegate
             {
-                // Older Framework targets may default to TLS 1.0. Leave OS defaults intact.
-                if (ServicePointManager.SecurityProtocol != 0)
-                    ServicePointManager.SecurityProtocol |= SecurityProtocolType.Tls12;
                 using (var response = (HttpWebResponse)request.GetResponse())
                 using (var reader = new StreamReader(response.GetResponseStream()))
                 {

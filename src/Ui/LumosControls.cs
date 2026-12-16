@@ -72,6 +72,7 @@ namespace Prism
         public bool Navigation;
         public bool Switch;
         public bool RainbowGlyph;
+        public bool Edited;
         public Color Swatch;
         public Color[] Palette;
 
@@ -202,6 +203,22 @@ namespace Prism
                     : new Rectangle(right - Dpi.S(58), (Height - Dpi.S(23)) / 2, Dpi.S(54), Dpi.S(23));
                 LumosTheme.Rounded(g, badge, Dpi.S(8), LumosTheme.Accent, Color.Empty);
                 TextRenderer.DrawText(g, "Active", BadgeFont, badge, LumosTheme.Background, center);
+                if (stack) labelHeight = badge.Top;
+                else right = badge.Left;
+                if (Edited)
+                {
+                    int dot = Dpi.S(6);
+                    using (var brush = new SolidBrush(LumosTheme.Accent))
+                        g.FillEllipse(brush, icon.Right - dot / 2, icon.Top - dot / 2, dot, dot);
+                }
+            }
+            else if (Edited)
+            {
+                bool stack = TextRenderer.MeasureText(Text, Font).Width > right - labelX - Dpi.S(58);
+                var badge = stack ? new Rectangle(labelX, Height - Dpi.S(24), Dpi.S(50), Dpi.S(19))
+                    : new Rectangle(right - Dpi.S(58), (Height - Dpi.S(23)) / 2, Dpi.S(54), Dpi.S(23));
+                LumosTheme.Rounded(g, badge, Dpi.S(8), LumosTheme.Hover, LumosTheme.Border);
+                TextRenderer.DrawText(g, "Edited", BadgeFont, badge, LumosTheme.Muted, center);
                 if (stack) labelHeight = badge.Top;
                 else right = badge.Left;
             }

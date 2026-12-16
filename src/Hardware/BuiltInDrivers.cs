@@ -212,14 +212,14 @@ namespace Prism
                 Send(frame);
             }
 
-            public void Off() { Send(new byte[Leds * 3]); }
+            public void Off() { Send(new byte[Leds * 3], true); }
 
             // An identical frame is not sent again, except as an occasional refresh.
-            void Send(byte[] frame)
+            void Send(byte[] frame, bool force = false)
             {
                 bool same = true;
                 for (int i = 0; i < frame.Length; i++) if (frame[i] != last[i]) { same = false; break; }
-                if (same && DateTime.UtcNow - lastSent < TimeSpan.FromSeconds(2)) return;
+                if (!force && same && DateTime.UtcNow - lastSent < TimeSpan.FromSeconds(2)) return;
                 for (int offset = 0; offset < Leds; offset += PerPacket)
                 {
                     var packet = new byte[64];

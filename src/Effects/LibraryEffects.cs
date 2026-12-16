@@ -10,6 +10,15 @@ namespace Prism
     {
         public const string RetiredGalaxyId = "fd505e98-d017-4b37-a442-0ef5f07b403c";
 
+        public static List<CustomEffect> Defaults()
+        {
+            var list = new List<IEffect>();
+            AddTo(list);
+            var result = new List<CustomEffect>(list.Count);
+            foreach (var item in list) result.Add((CustomEffect)item);
+            return result;
+        }
+
         public static void AddTo(List<IEffect> effects)
         {
             var reserved = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "static" };
@@ -75,6 +84,22 @@ namespace Prism
                 "#00E1FF #FB4199 #AF61FF", "forward", 0.6, 3);
             Add(effects, reserved, "ec3dc6b2-1929-47b1-a02c-e10aa3775db3", "Starry night", "twinkle",
                 "#324AC4 #FFE5A8 #9EDAFF #FFEFFF", "forward", 0.6, 1.4);
+            Add(effects, reserved, "dd543137-dd3f-4e20-8820-374b102adfa3", "Pond ripples", "ripple",
+                "#00B4D8 #00E5B8 #2B6CFF", "forward", 0.45, 1.4);
+            Add(effects, reserved, "6f48b5d9-3480-45b6-83c5-c652ed2bc828", "Prism rings", "ripple",
+                "#FF3B9A #1EE3CF #FFB830", "backward", 0.55, 1.2);
+            Add(effects, reserved, "924a1056-9c1a-4479-b1f4-8709883a79cd", "Crimson pulse", "heartbeat",
+                "#FF1E42 #FF5E3A #D9147A", "forward", 0.75, 1.8);
+            Add(effects, reserved, "00e20d4c-eb19-4c94-ba76-2d109106d6c5", "Violet heartbeat", "heartbeat",
+                "#9B4DFF #2CE6C8 #FFBE3B", "forward", 0.65, 1.5);
+            Add(effects, reserved, "059453a6-8258-4fbb-b46a-8d929cf1c319", "Northern lights", "aurora",
+                "#19E69B #19B8E6 #5C4DFF #2EE6C5", "forward", 0.7, 0.9);
+            Add(effects, reserved, "6f2eb271-5bef-4c09-a7f6-1dc61f79da97", "Polar curtain", "aurora",
+                "#14D9B8 #7A3DFF #FF4D94", "backward", 0.85, 0.75);
+            Add(effects, reserved, "303d172d-da3f-4707-8660-511e682d0b92", "Summer meadow", "fireflies",
+                "#144D29 #FFE14D #B8FF4D #FFAE33", "forward", 0.45, 1.2);
+            Add(effects, reserved, "fdafd8b6-b54c-449d-bcbe-b8d66a1eaeb0", "Lantern dusk", "fireflies",
+                "#1E2466 #FFB347 #FF6B57 #FFE082", "forward", 0.5, 1.0);
         }
 
         static void Add(List<IEffect> effects, HashSet<string> reserved, string id, string name,
