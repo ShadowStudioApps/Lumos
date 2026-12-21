@@ -31,20 +31,34 @@ namespace Prism
         public NvGpu Gpu { get { return gpu; } }
         public byte Address { get { return address; } }
 
-        // Sends the identification query and returns the controller only if it answers
-        // the way this protocol's controllers do; otherwise nothing else is ever sent.
+        // For allowed GPUs, sends the identification query and checks the reply.
         public static GpuFusion Probe(NvGpu g, byte address, int zones)
         {
+            return Probe(g, address, zones, NvI2c.Write, NvI2c.Read);
+        }
+
+        internal static GpuFusion Probe(NvGpu g, byte address, int zones,
+            Action<NvGpu, byte, byte[]> write, Func<NvGpu, byte, int, byte[]> read)
+        {
+            if (SkipBlockedGpu(g)) return null;
             if (Array.IndexOf(AllowedAddresses, address) < 0)
                 throw new InvalidOperationException(string.Format("I2C address 0x{0:X2} is not allowed for this driver", address));
             if (zones < 1 || zones > MaxZones) zones = 1;
             var q = new byte[64];
             q[0] = 0x10; q[1] = 0x01;
-            NvI2c.Write(g, address, q);
-            byte[] r = NvI2c.Read(g, address, 4);
+            write(g, address, q);
+            byte[] r = read(g, address, 4);
             if (r[0] == 0x01 && (r[1] == 0x01 || r[1] == 0x02) && r[2] == 0x01)
                 return new GpuFusion(g, address, zones);
             return null;
+        }
+
+        internal static bool SkipBlockedGpu(NvGpu gpu)
+        {
+            string reason = NvI2c.LightingBlockReason(gpu);
+            if (reason == null) return false;
+            Log.Changed("Skipped GPU lighting " + gpu, reason);
+            return true;
         }
 
         // brightness 0-255 maps to the card's 1-10; speed 0 (fast) .. 9 (slow) maps to 6..1.

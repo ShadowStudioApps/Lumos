@@ -1,5 +1,9 @@
 using System;
 using System.Collections.Generic;
+using System.Linq;
+using System.Management;
+using System.Runtime.InteropServices;
+using System.Security;
 using System.Text;
 using System.Threading;
 
@@ -28,6 +32,57 @@ namespace Prism
         // Finds FURY controllers: an address must answer a plain read, then return the "FURY"
         // signature inside a begin/end transaction. Returns null when none is found.
         public static RamFury Open(string modulePath)
+        {
+            return Open(ReadMemoryManufacturers, () => ProbeControllers(modulePath));
+        }
+
+        internal static RamFury Open(Func<IEnumerable<string>> readManufacturers, Func<RamFury> probe)
+        {
+            return CanProbe(readManufacturers) ? probe() : null;
+        }
+
+        internal static bool CanProbe(Func<IEnumerable<string>> readManufacturers)
+        {
+            const string key = "Kingston FURY DDR5 SMBus probe";
+            try
+            {
+                if (readManufacturers().Any(IsKingstonManufacturer)) return true;
+                Log.Changed(key, "Skipped because Win32_PhysicalMemory reported no Kingston manufacturer.");
+            }
+            catch (Exception ex)
+            {
+                if (!(ex is ManagementException || ex is COMException ||
+                    ex is UnauthorizedAccessException || ex is SecurityException)) throw;
+                Log.Changed(key, "Skipped because Win32_PhysicalMemory could not be read: " + ex.Message);
+            }
+            return false;
+        }
+
+        private static bool IsKingstonManufacturer(string value)
+        {
+            switch ((value ?? "").Trim().ToUpperInvariant())
+            {
+                case "KINGSTON":
+                case "KINGSTON TECHNOLOGY":
+                case "KINGSTON TECHNOLOGY COMPANY, INC.":
+                case "KINGSTON TECHNOLOGY CORPORATION":
+                case "0198":
+                case "0X0198":
+                    return true;
+                default:
+                    return false;
+            }
+        }
+
+        internal static IEnumerable<string> ReadMemoryManufacturers()
+        {
+            using (var search = new ManagementObjectSearcher("SELECT Manufacturer FROM Win32_PhysicalMemory"))
+            using (var modules = search.Get())
+                foreach (ManagementObject module in modules)
+                    using (module) yield return module["Manufacturer"] as string;
+        }
+
+        private static RamFury ProbeControllers(string modulePath)
         {
             var bus = PawnSmbus.Open(modulePath);
             var ram = new RamFury(bus);

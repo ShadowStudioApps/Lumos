@@ -1,0 +1,31 @@
+name: Test result for an experimental device
+description: Report what happened when you tested an experimental Lumos device.
+title: "[Experimental result] "
+body:
+  - type: markdown
+    attributes:
+      value: |
+        This issue is public. Review the exported report before sharing it.
+        Keep model names and hardware IDs such as VID/PID. Remove user names,
+        personal paths, serial numbers, device instance paths, and other personal data.
+  - type: input
+    id: exact-model
+    attributes:
+      label: Exact model
+      description: Include the manufacturer, model or part number, and hardware revision if known.
+    validations:
+      required: true
+  - type: textarea
+    id: device-report
+    attributes:
+      label: Exported Lumos device report
+      description: In Lumos, open Settings → Diagnostics → Device report → Export report after your test. Paste the reviewed report here or attach the text file.
+    validations:
+      required: true
+  - type: textarea
+    id: test-results
+    attributes:
+      label: What worked and what failed?
+      description: Include the experimental entry you enabled, the steps you tried, which colors or zones responded, and any errors. Mention whether you tried Off, sleep and wake, or tray exit.
+    validations:
+      required: true

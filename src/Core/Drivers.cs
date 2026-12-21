@@ -4,6 +4,12 @@ using System.Security.Principal;
 
 namespace Prism
 {
+    // A complete Windows interface path identifies one collection for duplicate suppression.
+    internal interface ILightingDevicePath
+    {
+        string InterfacePath { get; }
+    }
+
     // A connected lighting device, produced by a driver for one database entry.
     public interface IDevice : IDisposable
     {
@@ -55,6 +61,8 @@ namespace Prism
         public readonly bool IsAdmin;
         public readonly string BaseDir;
         readonly Dictionary<string, object> cache = new Dictionary<string, object>();
+        internal LampArraySelection LampArrays { get; set; }
+        internal Action<DeviceEntry, string, string> LampArrayProblem { get; set; }
 
         public DetectContext()
         {
@@ -86,7 +94,8 @@ namespace Prism
         public static Dictionary<string, IDriver> Load(List<string> problems)
         {
             var all = new Dictionary<string, IDriver>(StringComparer.OrdinalIgnoreCase);
-            foreach (IDriver d in new IDriver[] { new GigabyteFusion2UsbDriver(), new GigabyteGpuRtx50Driver(), new KingstonFuryDdr5Driver(), new LianLiScreenLedDriver() })
+            foreach (IDriver d in new IDriver[] { new GigabyteFusion2UsbDriver(), new GigabyteGpuRtx50Driver(),
+                new KingstonFuryDdr5Driver(), new LianLiScreenLedDriver(), new LampArrayDriver() })
                 all[d.Id] = d;
 
             return all;

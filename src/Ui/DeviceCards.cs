@@ -24,6 +24,8 @@ namespace Prism
             public bool CanStopLConnect;
             public IDevice Device;
             public DeviceEntry Entry;
+            public OpenRgbController OpenRgb;
+            public bool CanEnableOpenRgb;
         }
 
         readonly List<DeviceCardData> deviceCards = new List<DeviceCardData>();
@@ -77,11 +79,28 @@ namespace Prism
             foreach (var device in active)
             {
                 bool experimental = device.Entry.Status == DeviceStatus.Experimental;
+                var bridge = device as OpenRgbBridge.Device;
                 deviceCards.Add(new DeviceCardData
                 {
                     Group = Controlled, Name = device.Name, Type = Type(device.Entry.Category), Detail = device.Detail,
                     Status = experimental ? "Experimental (on)" : "Working", State = experimental ? CardState.Experimental : CardState.Working,
-                    Device = device, Entry = device.Entry
+                    Device = device, Entry = bridge == null ? device.Entry : null,
+                    OpenRgb = bridge == null ? null : bridge.Controller
+                });
+            }
+
+            foreach (var controller in lighting.OpenRgbCandidates)
+            {
+                bool unique = lighting.IsUniqueOpenRgb(controller);
+                bool usable = unique && controller.Direct && controller.Leds > 0;
+                bool saved = settings.OpenRgbApprovals.Contains(controller.Identity);
+                string detail = !unique ? "More than one controller has this identity." :
+                    usable ? "Confirm before sharing control with Lumos." : "Direct LED control unavailable.";
+                deviceCards.Add(new DeviceCardData
+                {
+                    Group = "OpenRGB SDK", Name = controller.Name, Detail = OpenRgbBridge.Device.Describe(controller) + " · " + detail,
+                    Status = usable || !unique ? "Disabled" : "Unavailable", State = CardState.Uncontrolled,
+                    OpenRgb = usable || saved ? controller : null, CanEnableOpenRgb = usable && !saved
                 });
             }
 
@@ -121,7 +140,7 @@ namespace Prism
             }
 
             string scanError = null;
-            foreach (var item in lastScan)
+            foreach (var item in Scanner.UncontrolledItems(lastScan, active))
             {
                 bool failed = item.Name == "Scan failed";
                 if (failed && scanError == null) scanError = item.Note;
@@ -233,12 +252,26 @@ namespace Prism
             bool canSync = data.Device is ITimedHardwareEffect;
             bool canExclude = data.Entry != null;
             bool hasLink = !string.IsNullOrEmpty(data.LinkUrl);
-            if (experimental || canSetLeds || canSync || canExclude || hasLink)
+            if (experimental || canSetLeds || canSync || canExclude || hasLink || data.OpenRgb != null)
             {
                 var actions = new LumosButton { Text = "⋯", AccessibleName = "Actions for " + data.Name, Size = new Size(Dpi.S(38), Dpi.S(34)), Anchor = AnchorStyles.Right, Margin = Padding.Empty };
                 // WinForms still uses the dropdown after Closed while dispatching an item click.
                 // Reuse it for this card and release it when the card is retired.
                 var menu = new ContextMenuStrip { Renderer = new ToolStripProfessionalRenderer(new DeviceMenuColors()), ForeColor = LumosTheme.Text, ShowImageMargin = false };
+                if (data.OpenRgb != null)
+                {
+                    bool enable = data.CanEnableOpenRgb;
+                    menu.Items.Add(enable ? "Enable OpenRGB control" : "Disable OpenRGB control", null, delegate
+                    {
+                        if (enable && MessageBox.Show(this,
+                            "Enable Lumos control of " + data.Name + " through OpenRGB? Confirm that Lumos is not already controlling this hardware through another driver.",
+                            "Enable OpenRGB control", MessageBoxButtons.YesNo, MessageBoxIcon.Question,
+                            MessageBoxDefaultButton.Button2) != DialogResult.Yes) return;
+                        lighting.ApproveOpenRgb(settings, data.OpenRgb, enable);
+                        applyNow();
+                        Populate();
+                    });
+                }
                 if (data.State == CardState.Excluded)
                     menu.Items.Add("Include in Lumos", null, delegate { ToggleExcluded(data.Entry); });
                 else

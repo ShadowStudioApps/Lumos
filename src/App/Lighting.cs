@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using System.Security.Principal;
 using System.Threading;
 using System.Threading.Tasks;
@@ -36,6 +37,9 @@ namespace Prism
     sealed class LightingService : IDisposable
     {
         readonly object sync = new object();
+        readonly string lampArrayTestTarget;
+        readonly OpenRgbBridge openRgb = new OpenRgbBridge();
+        OpenRgbBridge.State appliedOpenRgb;
         readonly List<IDevice> devices = new List<IDevice>();
         readonly Dictionary<string, string> errors = new Dictionary<string, string>();
         DateTime lastDetect = DateTime.MinValue;
@@ -50,8 +54,9 @@ namespace Prism
         List<IEffect> effects;
         public readonly CodePlugins Plugins;
 
-        public LightingService(bool allowCodePlugins)
+        public LightingService(bool allowCodePlugins, string lampArrayTestTarget = null)
         {
+            this.lampArrayTestTarget = lampArrayTestTarget;
             PawnSmbus.Report = Log.Info;
             Plugins = new CodePlugins(allowCodePlugins);
         }
@@ -98,6 +103,32 @@ namespace Prism
         public List<IDevice> Devices
         {
             get { lock (sync) return new List<IDevice>(devices); }
+        }
+
+        internal string OpenRgbStatus { get { return openRgb.Snapshot.Status; } }
+        internal bool OpenRgbChanged { get { return !ReferenceEquals(appliedOpenRgb, openRgb.Snapshot); } }
+
+        internal OpenRgbController[] OpenRgbCandidates
+        {
+            get
+            {
+                lock (sync)
+                    return openRgb.Snapshot.Controllers.Where(item => !OpenRgbBridge.DuplicatesNative(item, devices) &&
+                        !devices.OfType<OpenRgbBridge.Device>().Any(device => device.Controller == item)).ToArray();
+            }
+        }
+
+        internal bool IsUniqueOpenRgb(OpenRgbController controller) { return openRgb.Snapshot.IsUnique(controller); }
+
+        internal void ApproveOpenRgb(Settings settings, OpenRgbController controller, bool enable)
+        {
+            lock (sync)
+            {
+                if (!enable) settings.OpenRgbApprovals.Remove(controller.Identity);
+                else if (controller.Direct && controller.Leds > 0 && IsUniqueOpenRgb(controller) &&
+                    !OpenRgbBridge.DuplicatesNative(controller, devices))
+                    settings.OpenRgbApprovals.Add(controller.Identity);
+            }
         }
 
         public string Status
@@ -156,15 +187,21 @@ namespace Prism
                 Log.Info(reason + " - lights off: " + result);
             }
             catch (Exception ex) { Log.Warn(reason + " - lights off failed: " + ex.GetBaseException().Message); }
+            finally
+            {
+                if (Volatile.Read(ref powerRequest) == request) openRgb.Suspend(true);
+            }
         }
 
         public void Resume()
         {
             Interlocked.Exchange(ref powerRequest, null);
+            openRgb.Suspend(false);
         }
 
         void Detect(Settings s)
         {
+            openRgb.Allow(new OpenRgbController[0]);
             CloseDevices();
             errors.Clear();
             enabledExperimental = new HashSet<string>(s.EnabledExperimental, StringComparer.OrdinalIgnoreCase);
@@ -176,10 +213,27 @@ namespace Prism
             var drivers = Plugins.Drivers;
             report.Entries = entries.Count;
             report.Drivers = drivers.Count;
-            var context = new DetectContext();
+            var context = new DetectContext
+            {
+                LampArrays = new LampArraySelection(entries, drivers.Keys, lampArrayTestTarget),
+                LampArrayProblem = (entry, name, message) =>
+                {
+                    errors[name] = message;
+                    report.Failed[name] = entry;
+                    Log.Problem(name, message);
+                }
+            };
 
             foreach (var entry in entries)
             {
+                if (!context.LampArrays.AllowsEntry(entry)) continue;
+                bool lampArray = LampArraySelection.IsLampArray(entry);
+                if (lampArray && LampArrayDriver.Collections(context).Count == 0)
+                {
+                    if (context.LampArrays.IsTest)
+                        context.LampArrayProblem(entry, entry.Name, "No HID LampArray collection found for " + lampArrayTestTarget + ".");
+                    continue;
+                }
                 IDriver driver;
                 if (!drivers.TryGetValue(entry.Driver, out driver))
                 {
@@ -203,9 +257,10 @@ namespace Prism
                     report.NeedsAdmin.Add(entry.Name);
                     continue;
                 }
-                if (entry.Status == DeviceStatus.Experimental && !enabledExperimental.Contains(entry.Id))
+                if ((lampArray || entry.Status == DeviceStatus.Experimental) && !enabledExperimental.Contains(entry.Id) &&
+                    !(lampArray && context.LampArrays.IsTest))
                 {
-                    // Not probed at all: experimental devices only talk to hardware once enabled.
+                    // Discovery can inspect HID metadata, but feature reports require opt-in.
                     report.ExperimentalOff.Add(entry);
                     continue;
                 }
@@ -248,6 +303,7 @@ namespace Prism
             lock (sync)
             {
                 if (disposed || PoweringDown) return false;
+                openRgb.Configure(s.OpenRgbEnabled && lampArrayTestTarget == null, s.OpenRgbPort);
                 RetryPending = false;
                 // A writer keeps retrying and can clear a transient failure before
                 // this poll. Only sustained hard failures request a new connection.
@@ -265,6 +321,7 @@ namespace Prism
                 if ((redetect || fx == null || engine.Current != fx) && !StopWorkers()) return false;
                 if (redetect) Detect(s);
                 if (PoweringDown) return false;
+                if (!SyncOpenRgb(s)) return false;
 
                 if (fx != null)
                 {
@@ -290,6 +347,31 @@ namespace Prism
                 }
                 return ok && errors.Count == 0;
             }
+        }
+
+        private bool SyncOpenRgb(Settings settings)
+        {
+            var snapshot = openRgb.Snapshot;
+            var existing = devices.OfType<OpenRgbBridge.Device>().ToArray();
+            var wanted = snapshot.Controllers.Where(controller => controller.Direct && controller.Leds > 0 &&
+                snapshot.IsUnique(controller) && settings.OpenRgbApprovals.Contains(controller.Identity) &&
+                !OpenRgbBridge.DuplicatesNative(controller, devices)).ToArray();
+            openRgb.Allow(wanted);
+            if (existing.Length != wanted.Length || existing.Any(device => !wanted.Contains(device.Controller)))
+            {
+                if (!StopWorkers()) return false;
+                foreach (var device in existing)
+                {
+                    if (wanted.Contains(device.Controller)) continue;
+                    devices.Remove(device);
+                    device.Dispose();
+                }
+                foreach (var controller in wanted)
+                    if (!existing.Any(device => device.Controller == controller))
+                        devices.Add(new OpenRgbBridge.Device(openRgb, controller));
+            }
+            appliedOpenRgb = snapshot;
+            return true;
         }
 
         bool StopWorkers()
@@ -340,6 +422,11 @@ namespace Prism
                     if (off) d.Off(); else d.Set(effect, c0, c1, c2, level, speed);
                     return true;
                 }
+                catch (LampArrayUpdateDeferredException)
+                {
+                    RetryPending = true;
+                    return true;
+                }
                 catch (SmbusBusyException)
                 {
                     RetryPending = true;
@@ -364,6 +451,7 @@ namespace Prism
 
         public void Dispose()
         {
+            openRgb.Dispose();
             // A confirmed session end must not wait again for a stalled driver.
             // The shutdown workers own the connections until process exit.
             if (PoweringDown) return;

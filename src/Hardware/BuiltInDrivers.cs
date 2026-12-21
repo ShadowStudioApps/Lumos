@@ -30,7 +30,7 @@ namespace Prism
             {
                 if (info.UsagePage != page || info.Usage != usage || info.FeatureReportLength < 64) continue;
                 Fusion2 ctl = Fusion2.Open(info);
-                yield return new Device(entry, n == 0 ? entry.Id : entry.Id + "#" + n, ctl);
+                yield return new Device(entry, n == 0 ? entry.Id : entry.Id + "#" + n, ctl, info.Path);
                 n++;
             }
         }
@@ -41,7 +41,7 @@ namespace Prism
             return d.TryGetValue(k, out v) ? v : null;
         }
 
-        sealed class Device : ILedDevice
+        sealed class Device : ILedDevice, ILightingDevicePath
         {
             readonly Fusion2 ctl;
             int lastMain = -1;
@@ -75,10 +75,12 @@ namespace Prism
             public string Key { get; private set; }
             public string Name { get { return Entry.Name; } }
             public string Detail { get { return ctl.Name + " fw " + ctl.Firmware; } }
+            public string InterfacePath { get; private set; }
 
-            public Device(DeviceEntry entry, string key, Fusion2 ctl)
+            public Device(DeviceEntry entry, string key, Fusion2 ctl, string path)
             {
                 Entry = entry; Key = key; this.ctl = ctl;
+                InterfacePath = path;
             }
 
             public void Set(Effect effect, byte r, byte g, byte b, byte brightness, int speed) { ctl.SetAll(effect, r, g, b, brightness, speed); }
@@ -112,6 +114,7 @@ namespace Prism
             int n = 0;
             foreach (var g in context.NvidiaGpus())
             {
+                if (GpuFusion.SkipBlockedGpu(g)) continue;
                 if (g.Vendor != ven || g.Device != dev || g.SubVendor != sven || g.SubDevice != sdev) continue;
                 GpuFusion ctl = GpuFusion.Probe(g, (byte)address, zones);
                 if (ctl == null) continue;
@@ -166,7 +169,7 @@ namespace Prism
             if (DeviceEntry.ParseHex(Get(usb, "vid"), -1) != Vid || DeviceEntry.ParseHex(Get(usb, "pid"), -1) != Pid) yield break;
             string path = WinUsbDevice.FindPath(Vid, Pid);
             if (path == null) yield break;
-            yield return new Device(entry, WinUsbDevice.Open(path, 0x01));
+            yield return new Device(entry, WinUsbDevice.Open(path, 0x01), path);
         }
 
         static object Get(Dictionary<string, object> d, string k)
@@ -175,7 +178,7 @@ namespace Prism
             return d.TryGetValue(k, out v) ? v : null;
         }
 
-        sealed class Device : ILedDevice
+        sealed class Device : ILedDevice, ILightingDevicePath
         {
             readonly WinUsbDevice usb;
             readonly byte[] last = new byte[Leds * 3];
@@ -189,8 +192,9 @@ namespace Prism
             public int DefaultStripLeds { get { return Leds; } }
             public bool FixedLedCounts { get { return true; } }
             public int MaxFps { get { return 20; } }
+            public string InterfacePath { get; private set; }
 
-            public Device(DeviceEntry entry, WinUsbDevice usb) { Entry = entry; this.usb = usb; }
+            public Device(DeviceEntry entry, WinUsbDevice usb, string path) { Entry = entry; this.usb = usb; InterfacePath = path; }
 
             public void SetLeds(byte r, byte g, byte b, byte[][] strips)
             {

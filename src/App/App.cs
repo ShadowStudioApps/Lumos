@@ -2,6 +2,7 @@ using System;
 using System.Drawing;
 using System.Globalization;
 using System.IO;
+using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 using System.Windows.Forms;
@@ -18,6 +19,10 @@ namespace Prism
         public int Speed = 5;        // 0 fast .. 9 slow
         public bool Off;
         public bool AllowCodePlugins;
+        public bool OpenRgbEnabled;
+        public int OpenRgbPort = OpenRgbSdk.DefaultPort;
+        public readonly System.Collections.Generic.HashSet<string> OpenRgbApprovals =
+            new System.Collections.Generic.HashSet<string>(StringComparer.OrdinalIgnoreCase);
         public bool AutoUpdates;
         public bool OffOnPowerDown = true;
         public long LastUpdateCheckUtcTicks;
@@ -70,8 +75,9 @@ namespace Prism
         public Settings LightingSnapshot()
         {
             var copy = new Settings { Effect = Effect, Color = Color, Brightness = Brightness,
-                Speed = Speed, Off = Off, SoftwareEffect = SoftwareEffect };
+                Speed = Speed, Off = Off, SoftwareEffect = SoftwareEffect, OpenRgbEnabled = OpenRgbEnabled, OpenRgbPort = OpenRgbPort };
             copy.EnabledExperimental.AddRange(EnabledExperimental);
+            copy.OpenRgbApprovals.UnionWith(OpenRgbApprovals);
             copy.ExcludedDevices.AddRange(ExcludedDevices);
             foreach (var pair in Orders) copy.Orders.Add(pair.Key, pair.Value);
             foreach (var pair in Phases) copy.Phases.Add(pair.Key, pair.Value);
@@ -124,6 +130,14 @@ namespace Prism
                             break;
                         case "plugins":
                             s.AllowCodePlugins = v == "1";
+                            break;
+                        case "openRgb": s.OpenRgbEnabled = v == "1"; break;
+                        case "openRgbPort":
+                            if (int.TryParse(v, out n) && n >= 1 && n <= 65535) s.OpenRgbPort = n;
+                            break;
+                        case "openRgbApprovals":
+                            foreach (string hash in v.Split(','))
+                                if (hash.Length == 64 && hash.All(Uri.IsHexDigit)) s.OpenRgbApprovals.Add(hash);
                             break;
                         case "off":
                             s.Off = v == "1";
@@ -199,6 +213,9 @@ namespace Prism
                 "autoUpdates=" + (AutoUpdates ? "1" : "0"),
                 "lastUpdateCheckUtc=" + LastUpdateCheckUtcTicks.ToString(CultureInfo.InvariantCulture),
                 "plugins=" + (AllowCodePlugins ? "1" : "0"),
+                "openRgb=" + (OpenRgbEnabled ? "1" : "0"),
+                "openRgbPort=" + OpenRgbPort,
+                "openRgbApprovals=" + string.Join(",", OpenRgbApprovals.OrderBy(hash => hash, StringComparer.Ordinal)),
                 "off=" + (Off ? "1" : "0"),
                 "software=" + SoftwareEffect,
                 "experimental=" + string.Join(",", EnabledExperimental),
@@ -282,6 +299,14 @@ namespace Prism
             debounce.Tick += delegate { debounce.Stop(); ApplyNow(); };
             retry.Tick += delegate { if (!lighting.PoweringDown && lighting.HasErrors) ApplyNow(); };
             retry.Start();
+            var openRgbPoll = new System.Windows.Forms.Timer { Interval = 500 };
+            openRgbPoll.Tick += delegate
+            {
+                if (settings.OpenRgbEnabled && !lighting.PoweringDown && lighting.OpenRgbChanged)
+                    ShowApplyResult(lighting.Apply(settings));
+            };
+            openRgbPoll.Start();
+            Disposed += delegate { openRgbPoll.Dispose(); };
 
             var menu = new ContextMenuStrip();
             // Open (the double-click action, so bold), then the lights, then the app itself.
@@ -378,6 +403,9 @@ namespace Prism
                 var args = new System.Text.StringBuilder("--restart " + System.Diagnostics.Process.GetCurrentProcess().Id);
                 if (!Visible || WindowState == FormWindowState.Minimized) args.Append(" --hidden");
                 if (Array.IndexOf(Environment.GetCommandLineArgs(), "--test-profile") >= 0) args.Append(" --test-profile");
+                foreach (string arg in Environment.GetCommandLineArgs())
+                    if (arg.StartsWith(LampArraySelection.TestSwitch, StringComparison.OrdinalIgnoreCase))
+                        args.Append(" ").Append(arg);
                 var psi = new System.Diagnostics.ProcessStartInfo(Application.ExecutablePath, args.ToString())
                 {
                     UseShellExecute = false,
@@ -461,6 +489,7 @@ namespace Prism
 
         void ShowApplyResult(bool ok)
         {
+            UpdateOpenRgbStatus();
             retry.Interval = lighting.RetryPending ? 1000 : 15000;
             preview.Configure(lighting.Devices, settings);
             UpdateLightingControls();
@@ -632,13 +661,40 @@ namespace Prism
         [STAThread]
         static void Main(string[] args)
         {
+            string lampArrayTestTarget = null;
+            foreach (string arg in args)
+            {
+                if (!arg.StartsWith("--test-lamparray", StringComparison.OrdinalIgnoreCase)) continue;
+                try
+                {
+                    if (!arg.StartsWith(LampArraySelection.TestSwitch, StringComparison.OrdinalIgnoreCase) ||
+                        lampArrayTestTarget != null)
+                        throw new FormatException("Use one --test-lamparray=VID:PID argument.");
+                    string target = arg.Substring(LampArraySelection.TestSwitch.Length);
+                    LampArraySelection.ParseTarget(target);
+                    if (!LumosData.IsTest)
+                        throw new InvalidOperationException("LampArray test mode requires a test build or --test-profile.");
+                    lampArrayTestTarget = target;
+                }
+                catch (Exception ex)
+                {
+                    MessageBox.Show(ex.Message, "Lumos", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                    return;
+                }
+            }
             MainForm.WaitForPreviousInstance(args);
             bool legacyCreated, created;
             // Reserve the old name first. The old executable also refuses to start if it exists.
             using (var legacyMutex = new Mutex(true, @"Local\Prism.SingleInstance", out legacyCreated))
             using (var mutex = new Mutex(true, @"Local\Lumos.SingleInstance", out created))
             {
-                if (!legacyCreated || !created) return;
+                if (!legacyCreated || !created)
+                {
+                    if (lampArrayTestTarget != null)
+                        MessageBox.Show("Exit Lumos or Prism from the tray before starting a LampArray test.",
+                            "Lumos", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                    return;
+                }
                 try
                 {
                     if (LumosData.MigrateFromPrism()) Log.Info("Copied Prism settings, device overrides, and available logs to Lumos.");
@@ -661,7 +717,7 @@ namespace Prism
                 Application.SetCompatibleTextRenderingDefault(false);
                 bool hidden = Array.IndexOf(args, "--hidden") >= 0;
                 var settings = Settings.Load();
-                using (var lighting = new LightingService(settings.AllowCodePlugins))
+                using (var lighting = new LightingService(settings.AllowCodePlugins, lampArrayTestTarget))
                     Application.Run(new MainForm(settings, lighting, hidden));
                 Log.Info("Lumos closed");
             }

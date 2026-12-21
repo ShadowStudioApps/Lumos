@@ -10,6 +10,12 @@ namespace Prism
     {
         Panel settingsPage;
         Control aboutCard;
+        Label openRgbStatus;
+
+        void UpdateOpenRgbStatus()
+        {
+            if (openRgbStatus != null) openRgbStatus.Text = lighting.OpenRgbStatus;
+        }
 
         Control BuildSettingsPage()
         {
@@ -49,6 +55,31 @@ namespace Prism
 
             LumosLayout.AddBlock(rows, LumosLayout.SectionHeading("Code plugins"));
             LumosLayout.AddBlock(rows, PluginCard());
+
+            const string bridgeLabel = "OpenRGB SDK bridge";
+            LumosLayout.AddBlock(rows, LumosLayout.SectionHeading("Lighting bridge"));
+            var bridgeToggle = new LumosButton { Switch = true, Width = Dpi.S(104),
+                AccessibleRole = AccessibleRole.CheckButton, AccessibleName = bridgeLabel,
+                Selected = settings.OpenRgbEnabled, Text = settings.OpenRgbEnabled ? "On" : "Off" };
+            bridgeToggle.Click += delegate
+            {
+                settings.OpenRgbEnabled = !settings.OpenRgbEnabled;
+                try { settings.Save(); }
+                catch (Exception ex)
+                {
+                    settings.OpenRgbEnabled = !settings.OpenRgbEnabled;
+                    LumosLayout.SetBanner(settingsStatus, "Could not save OpenRGB settings: " + ex.Message);
+                    return;
+                }
+                bridgeToggle.Selected = settings.OpenRgbEnabled;
+                bridgeToggle.Text = bridgeToggle.Selected ? "On" : "Off";
+                ShowApplyResult(lighting.Apply(settings));
+            };
+            LumosLayout.AddBlock(rows, SettingsCard(bridgeLabel,
+                string.Format("Connect to a running SDK server at 127.0.0.1:{0}. Enable individual controllers in Devices.", settings.OpenRgbPort),
+                bridgeToggle));
+            openRgbStatus = LumosLayout.TextLabel(lighting.OpenRgbStatus, LumosTheme.Muted, 9, false);
+            LumosLayout.AddBlock(rows, openRgbStatus);
 
             LumosLayout.AddBlock(rows, LumosLayout.SectionHeading("Diagnostics"));
             var diagnostics = new LumosCard { AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink, Margin = new Padding(0, 0, 0, Dpi.S(19)) };

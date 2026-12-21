@@ -10,13 +10,16 @@ static class RamProbe
     static int Main()
     {
         string module = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, @"..\modules\SmbusPIIX4.bin");
+        bool scanKingston = RamFury.CanProbe(RamFury.ReadMemoryManufacturers);
+        if (!scanKingston) Console.WriteLine("Skipping Kingston RGB addresses: Windows did not confirm a Kingston module.");
+        int[] addressGroups = scanKingston ? new[] { 0x50, 0x60 } : new[] { 0x50 };
         using (var bus = PawnSmbus.Open(module))
         {
             Console.WriteLine("PawnIO SMBus: " + bus.Identity);
             for (int port = 0; port <= 1; port++)
             {
                 Console.WriteLine("Port " + port + ":");
-                foreach (int start in new[] { 0x50, 0x60 })
+                foreach (int start in addressGroups)
                 {
                     for (int a = start; a < start + 8; a++)
                     {

@@ -15,6 +15,7 @@ if /i "%~1"=="testapp" (
 )
 set "SOURCES=src\App\*.cs src\Ui\*.cs src\Core\*.cs src\Hardware\*.cs src\Effects\*.cs"
 if /i "%~1"=="test" goto test
+if /i "%~1"=="lampcheck" goto lampcheck
 if not exist "%OUT%\obj" mkdir "%OUT%\obj"
 rem Keep the managed assembly name Prism for existing plugin DLLs.
 "%CSC%" /nologo /optimize+ /platform:x64 /target:winexe /win32manifest:app.manifest /win32icon:assets\lumos.ico /resource:assets\branding\shadow-studio-logo.png,Lumos.ShadowStudio.png /resource:devices.json,Lumos.devices.json /resource:modules\SmbusPIIX4.bin,Lumos.SmbusPIIX4.bin /r:System.Management.dll /r:System.Web.Extensions.dll %PROFILE% /out:"%OUT%\obj\Prism.exe" %SOURCES% || exit /b 1
@@ -26,10 +27,16 @@ exit /b 0
 
 :test
 if not exist bin\test mkdir bin\test
-"%CSC%" /nologo /platform:x64 /target:exe /main:Prism.ProfileCheck /r:System.Management.dll /r:System.Web.Extensions.dll /out:bin\test\ProfileCheck.exe %SOURCES% tools\tests\ProfileCheck.cs tools\tests\CustomEffectCheck.cs tools\tests\PowerOffCheck.cs || exit /b 1
+"%CSC%" /nologo /platform:x64 /target:exe /main:Prism.ProfileCheck /r:System.Management.dll /r:System.Web.Extensions.dll /out:bin\test\ProfileCheck.exe %SOURCES% tools\tests\ProfileCheck.cs tools\tests\CustomEffectCheck.cs tools\tests\PowerOffCheck.cs tools\tests\LampArrayDriverCheck.cs tools\tests\OpenRgbCheck.cs || exit /b 1
 bin\test\ProfileCheck.exe fresh || exit /b 1
 bin\test\ProfileCheck.exe legacy || exit /b 1
 bin\test\ProfileCheck.exe legacy-enabled || exit /b 1
+exit /b 0
+
+:lampcheck
+if not exist bin\test mkdir bin\test
+"%CSC%" /nologo /langversion:5 /platform:x64 /target:exe /out:bin\test\LampArrayCheck.exe src\Hardware\Hid.cs tools\tests\LampArrayCheck.cs || exit /b 1
+echo Built bin\test\LampArrayCheck.exe
 exit /b 0
 
 :icon

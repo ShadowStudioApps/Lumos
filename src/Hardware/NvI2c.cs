@@ -20,6 +20,13 @@ namespace Prism
 
     public static class NvI2c
     {
+        internal static string LightingBlockReason(NvGpu gpu)
+        {
+            return gpu.Vendor == 0x10DE && gpu.Device == 0x2B85
+                ? "RTX 5090 (PCI 10DE:2B85) lighting is blocked because a read at I2C address 0x75 can hang the GPU's I2C engine."
+                : null;
+        }
+
         [UnmanagedFunctionPointer(CallingConvention.Cdecl)] delegate IntPtr QueryInterfaceFn(uint id);
         [UnmanagedFunctionPointer(CallingConvention.Cdecl)] delegate int InitializeFn();
         [UnmanagedFunctionPointer(CallingConvention.Cdecl)] delegate int EnumGpusFn([Out] IntPtr[] handles, out int count);
@@ -128,6 +135,8 @@ namespace Prism
 
         static void Transfer(NvGpu gpu, byte address, byte[] data, bool read)
         {
+            string blocked = LightingBlockReason(gpu);
+            if (blocked != null) throw new InvalidOperationException(blocked);
             lock (sync)
             {
                 EnsureReady();

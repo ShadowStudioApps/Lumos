@@ -33,13 +33,20 @@ namespace Prism
                 try { EntryId = device.Entry.Id; name = device.Name; }
                 catch (Exception) { } // A missing label must not prevent Off.
                 if (writer != null) writer.Join();
-                device.Off();
+                var openRgb = device as OpenRgbBridge.Device;
+                if (openRgb != null) openRgb.Blackout();
+                else device.Off();
                 status = "off";
             }
             catch (Exception ex) { status = "failed: " + ex.Message; }
             finally
             {
-                try { device.Dispose(); }
+                try
+                {
+                    var lampArray = device as LampArrayDriver.Device;
+                    if (lampArray != null) lampArray.CloseForPowerDown();
+                    else device.Dispose();
+                }
                 catch (Exception ex) { status += ", close failed: " + ex.Message; }
             }
         }

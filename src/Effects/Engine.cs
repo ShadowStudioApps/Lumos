@@ -258,6 +258,11 @@ namespace Prism
                     errorsInRow = 0;
                     s.HardFailed = false;
                 }
+                catch (LampArrayUpdateDeferredException)
+                {
+                    s.LastSent = null;
+                    Thread.Sleep(100);
+                }
                 catch (SmbusBusyException)
                 {
                     // Retry the latest frame without counting contention as a device fault.

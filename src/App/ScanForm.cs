@@ -19,6 +19,7 @@ namespace Prism
         bool takingScreen;
         List<ScanItem> lastScan = new List<ScanItem>();
         bool scanning;
+        bool scanAgain;
 
         public bool HasScanned { get; private set; }
 
@@ -45,7 +46,11 @@ namespace Prism
 
         public void Scan()
         {
-            if (scanning) return;
+            if (scanning)
+            {
+                scanAgain = true;
+                return;
+            }
             scanning = true;
             HasScanned = true;
             rescan.Enabled = false;
@@ -73,6 +78,12 @@ namespace Prism
             rescan.Enabled = !takingScreen;
             rescan.Text = "Auto Detect";
             Populate();
+            if (scanAgain)
+            {
+                scanAgain = false;
+                Scan();
+                return;
+            }
 
             var export = pendingExport;
             pendingExport = null;
@@ -162,12 +173,14 @@ namespace Prism
             lighting.Redetect();
             applyNow();
             Populate();
+            if (LampArraySelection.IsLampArray(e) && settings.ExcludedDevices.Contains(e.Id)) Scan();
         }
 
         void ToggleExperimental(DeviceEntry e)
         {
             if (e == null || e.Status != DeviceStatus.Experimental) return;
-            if (settings.EnabledExperimental.Contains(e.Id))
+            bool disabling = settings.EnabledExperimental.Contains(e.Id);
+            if (disabling)
             {
                 settings.EnabledExperimental.Remove(e.Id);
             }
@@ -183,6 +196,7 @@ namespace Prism
             lighting.Redetect();
             applyNow();
             Populate();
+            if (LampArraySelection.IsLampArray(e) && disabling) Scan();
         }
 
         // How many LEDs are on each ARGB header: the board cannot report it, and per-LED
@@ -285,9 +299,7 @@ namespace Prism
                 using (var dlg = new SaveFileDialog { FileName = problem ? "lumos-problem.txt" : "lumos-devices.txt", Filter = "Text file (*.txt)|*.txt" })
                     if (dlg.ShowDialog(FindForm()) == DialogResult.OK)
                     {
-                        string text = ReportText();
-                        if (problem) text = ProblemReport.Create(text);
-                        File.WriteAllText(dlg.FileName, text, Encoding.UTF8);
+                        File.WriteAllText(dlg.FileName, ProblemReport.Create(ReportText(), problem), Encoding.UTF8);
                         saved = true;
                     }
             }

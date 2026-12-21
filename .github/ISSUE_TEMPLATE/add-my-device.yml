@@ -1,0 +1,31 @@
+name: Add my device
+description: Request Lumos support for a device and share its hardware details.
+title: "[Device request] "
+body:
+  - type: markdown
+    attributes:
+      value: |
+        This issue is public. Review the exported report before sharing it.
+        Keep model names and hardware IDs such as VID/PID. Remove user names,
+        personal paths, serial numbers, device instance paths, and other personal data.
+  - type: input
+    id: exact-model
+    attributes:
+      label: Exact model
+      description: Include the manufacturer, model or part number, and hardware revision if known.
+    validations:
+      required: true
+  - type: textarea
+    id: device-report
+    attributes:
+      label: Exported Lumos device report
+      description: In Lumos, open Settings → Diagnostics → Device report → Export report. Paste the reviewed report here or attach the text file.
+    validations:
+      required: true
+  - type: textarea
+    id: observed-behavior
+    attributes:
+      label: What worked?
+      description: Say whether Lumos detected the device and which lighting functions worked or failed. If you only tried the manufacturer's app, give its name and describe what worked there.
+    validations:
+      required: true

@@ -24,7 +24,32 @@ Testing is limited to one owner's PC with these three devices.
 
 Other hardware is untested or experimental. A similar model name does not guarantee compatibility.
 
+For unsupported hardware or experimental test results, see [Contribute a device to Lumos](docs/adding-devices.md).
+
 If L-Connect 3 is using the Lian Li 8.8" screen, open **Devices → …** to exclude it or confirm stopping L-Connect to control the frame LEDs. Fan and pump control may be interrupted.
+
+### Experimental HID LampArray
+
+Lumos can try the standard HID LampArray interface on devices that advertise usage page `0x59` and usage `0x01`. Enable **HID LampArray** on the **Devices** page to opt in. A dedicated Lumos driver takes precedence when it claims the same USB VID/PID. The device card reports shared access. If Windows denies access, **Device errors** explains that Dynamic Lighting or another lighting app may be using the collection.
+
+To test the Gigabyte IT5711 board, exit Lumos from the tray first. From PowerShell in the repository root, run
+
+~~~powershell
+.\build.cmd testapp
+Start-Process .\bin\test\Lumos.Test.exe -ArgumentList '--test-lamparray=048D:5711'
+~~~
+
+The test session uses an isolated profile and enables only the selected LampArray. Fusion 2 and the other Lumos drivers are suspended for that session. Try a few static colors and **Off**, then check sleep/wake and exit from the tray. With the lights-off setting enabled, Lumos sends black on shutdown, sleep, or sign-out and closes the collection with autonomous mode still disabled. Ordinary release, including exit from the tray, restores autonomous mode. Exit the test app and launch Lumos normally to resume your saved profile and Fusion 2.
+
+### Optional OpenRGB SDK bridge
+
+Install OpenRGB separately and start its SDK server with SDK protocol 6 or later. In Lumos, turn on **Settings → Lighting bridge → OpenRGB SDK bridge**. The bridge is off by default and connects only to `127.0.0.1` on port `6742`. For a different local port, close Lumos and set `openRgbPort` in `%APPDATA%\Lumos\settings.ini`. Lumos leaves installation and server startup to you. [OpenRGB SDK documentation](https://github.com/CalcProgrammer1/OpenRGB/blob/master/Documentation/OpenRGBSDK.md#device-ids)
+
+Open the controller's menu on **Devices** and choose **Enable OpenRGB control** for each controller you want Lumos to drive. Enable it only after confirming that a native driver or another lighting app isn't driving the same hardware. Lumos can drive controllers that report per-LED colors and a Direct or Custom mode.
+
+Lumos saves a hash of the controller's name, location and LED count in settings. Approval survives restart, reconnect and **Auto Detect** when that identity still matches. **Disable OpenRGB control** removes the saved approval. If multiple controllers share an identity, all of them stay disabled while the identity is ambiguous. Lumos hides a controller whose Windows device path matches an active native driver, including locations OpenRGB prefixes with `HID: `.
+
+With **Turn lights off on shutdown and sleep** enabled, Lumos sends black to approved controllers while the SDK server is reachable. Check the bridge status in **Settings** if the server stops responding.
 
 ## Build and run
 
@@ -59,7 +84,7 @@ Custom effects are data-only JSON files, one per effect, up to 64 KiB each. Lumo
 
 **Settings → About** shows the version and build date. Check GitHub manually or enable automatic checks (off by default, at most once per 24 hours). Checks include prereleases and only offer to open the release page.
 
-**Settings → Diagnostics → Report a problem** saves a single text file with the version, Windows build, device report and up to 200 recent log lines. Lumos removes Windows user and computer names and user profile paths. Review the file before attaching it to a GitHub issue. Nothing is uploaded automatically.
+**Settings → Diagnostics → Device report → Export report** saves hardware details and model-level IDs. **Report a problem** includes the Windows build and up to 200 recent log lines. Both exports redact the current Windows user and computer names, local paths, labeled serial numbers, and device instance paths. Review the file for personal information before attaching it to a GitHub issue. Nothing is uploaded automatically.
 
 ## Code plugins and privacy
 

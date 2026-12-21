@@ -11,10 +11,11 @@ namespace Prism
         public string Name;
         public string Note;
         public string Ids;   // hardware IDs, for the exported report and new database entries
+        internal string UsbId;
     }
 
     // Read-only inventory of the PC's hardware that Prism is NOT driving, with the IDs needed
-    // to add it to the device database. It only asks Windows (WMI); it sends nothing to devices.
+    // to add it to the device database. It reads WMI and HID collection metadata.
     public static class Scanner
     {
         // USB vendors that commonly ship RGB devices.
@@ -31,17 +32,13 @@ namespace Prism
         {
             bool hasBoard = false, hasRam = false;
             var gpuIds = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-            var hidIds = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            var hidIds = ControlledUsbIds(active);
             foreach (var d in active)
             {
                 if (d.Entry.Category == "motherboard") hasBoard = true;
                 if (d.Entry.Category == "ram") hasRam = true;
                 var pci = d.Entry.MatchSection("pci");
                 if (pci != null) gpuIds.Add(Key(pci, "device") + ":" + Key(pci, "subVendor") + Key(pci, "subDevice"));
-                var hid = d.Entry.MatchSection("hid");
-                if (hid != null) hidIds.Add(Key(hid, "vid") + ":" + Key(hid, "pid"));
-                var usbMatch = d.Entry.MatchSection("usb");
-                if (usbMatch != null) hidIds.Add(Key(usbMatch, "vid") + ":" + Key(usbMatch, "pid"));
             }
 
             var items = new List<ScanItem>();
@@ -50,11 +47,42 @@ namespace Prism
             Safe(items, "Memory", delegate { if (!hasRam) ScanMemory(items); });
             // Every USB device is reported once, under the most specific kind found first.
             var reported = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-            Safe(items, "Keyboard / mouse", delegate { ScanPeripherals(items, hidIds, reported); });
+            var collections = new List<HidDeviceInfo>();
+            Safe(items, "HID device", delegate { collections = HidDevice.EnumerateAll(); });
+            Safe(items, "Keyboard / mouse", delegate { ScanPeripherals(items, collections, hidIds, reported); });
             Safe(items, "Headset / audio", delegate { ScanAudio(items, hidIds, reported); });
+            ScanLampArrays(items, collections, hidIds, reported);
             Safe(items, "USB device", delegate { ScanUsb(items, hidIds, reported); });
-            Safe(items, "Lighting device", delegate { ScanLampArrays(items, hidIds, reported); });
             return items;
+        }
+
+        internal static HashSet<string> ControlledUsbIds(IEnumerable<IDevice> active)
+        {
+            var ids = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            foreach (var device in active)
+            {
+                var lampArray = device as LampArrayDriver.Device;
+                if (lampArray != null) ids.Add(lampArray.UsbId);
+                AddUsbMatch(ids, device.Entry.MatchSection("hid"));
+                AddUsbMatch(ids, device.Entry.MatchSection("usb"));
+            }
+            return ids;
+        }
+
+        private static void AddUsbMatch(HashSet<string> ids, Dictionary<string, object> match)
+        {
+            if (match == null) return;
+            int vid = DeviceEntry.ParseHex(Key(match, "vid"), -1);
+            int pid = DeviceEntry.ParseHex(Key(match, "pid"), -1);
+            if (vid >= 0 && vid <= ushort.MaxValue && pid >= 0 && pid <= ushort.MaxValue)
+                ids.Add(string.Format("{0:X4}:{1:X4}", vid, pid));
+        }
+
+        internal static IEnumerable<ScanItem> UncontrolledItems(IEnumerable<ScanItem> items, IEnumerable<IDevice> active)
+        {
+            var controlled = ControlledUsbIds(active);
+            foreach (var item in items)
+                if (item.UsbId == null || !controlled.Contains(item.UsbId)) yield return item;
         }
 
         static string Key(Dictionary<string, object> d, string k)
@@ -128,12 +156,13 @@ namespace Prism
 
         // Keyboards and mice, whatever their maker: a 2.4 GHz dongle shows up here as well.
         // Reading only; the device is opened with access 0.
-        static void ScanPeripherals(List<ScanItem> items, HashSet<string> controlled, HashSet<string> reported)
+        static void ScanPeripherals(List<ScanItem> items, IEnumerable<HidDeviceInfo> collections,
+            HashSet<string> controlled, HashSet<string> reported)
         {
             var kinds = new Dictionary<string, List<string>>();
             var names = new Dictionary<string, string>();
             var order = new List<string>();
-            foreach (var info in HidDevice.EnumerateAll())
+            foreach (var info in collections)
             {
                 if (info.UsagePage != 1) continue;
                 string kind = info.Usage == 6 ? "Keyboard" : info.Usage == 2 ? "Mouse" : null;
@@ -158,6 +187,7 @@ namespace Prism
                     Category = kind, Name = name,
                     Note = "Lumos has no lighting driver for this device yet. A 2.4 GHz dongle or Bluetooth link usually cannot be lit from the PC.",
                     Ids = "usb " + id,
+                    UsbId = id,
                 });
             }
         }
@@ -178,6 +208,7 @@ namespace Prism
                     Name = Str(o, "Name") + (vendor != null ? " (" + vendor + ")" : ""),
                     Note = "Lumos has no lighting driver for this device yet",
                     Ids = "usb " + vid + ":" + pid,
+                    UsbId = vid + ":" + pid,
                 });
             }
         }
@@ -197,26 +228,40 @@ namespace Prism
                     Category = "USB device", Name = Str(o, "Name") + " (" + vendor + ")",
                     Note = "Not in the device database; its own app controls the lighting",
                     Ids = "usb " + vid + ":" + pid,
+                    UsbId = vid + ":" + pid,
                 });
             }
         }
 
-        // HID usage page 0x59 is the standard "Lighting and Illumination" page (Windows Dynamic
-        // Lighting). Any vendor's device that exposes it is reported, even if its maker is unknown.
-        static void ScanLampArrays(List<ScanItem> items, HashSet<string> controlled, HashSet<string> seen)
+        internal static void ScanLampArrays(List<ScanItem> items, IEnumerable<HidDeviceInfo> collections,
+            HashSet<string> controlled, HashSet<string> reported)
         {
-            foreach (var info in HidDevice.EnumerateAll())
+            const string note = "Exposes the standard HID LampArray interface (experimental)";
+            foreach (var info in collections)
             {
-                if (info.UsagePage != 0x59) continue;
-                string id = info.VendorId.ToString("X4") + ":" + info.ProductId.ToString("X4");
-                if (!seen.Add(id) || controlled.Contains(id)) continue;
-                items.Add(new ScanItem
+                if (info.UsagePage != LampArray.Page || info.Usage != LampArray.Usage) continue;
+                string id = string.Format("{0:X4}:{1:X4}", info.VendorId, info.ProductId);
+                if (controlled.Contains(id)) continue;
+                string ids = "usb " + id + " usagePage 0059 usage 0001";
+                if (reported.Add(id))
                 {
-                    Category = "Lighting device",
-                    Name = string.IsNullOrEmpty(info.Product) ? "Lighting device " + id : info.Product,
-                    Note = "Reports the standard lighting interface; Lumos has no driver for it yet",
-                    Ids = "usb " + id + " usagePage 0059",
-                });
+                    items.Add(new ScanItem
+                    {
+                        Category = "Lighting device",
+                        Name = string.IsNullOrWhiteSpace(info.Product) ? "HID LampArray" : info.Product.Trim(),
+                        Note = note,
+                        Ids = ids,
+                        UsbId = id,
+                    });
+                }
+                else
+                {
+                    // Keep a keyboard or headset in its existing category and enrich that row.
+                    var existing = items.Find(item => string.Equals(item.UsbId, id, StringComparison.OrdinalIgnoreCase));
+                    if (existing == null) continue;
+                    existing.Note = note;
+                    existing.Ids = ids;
+                }
             }
         }
 
