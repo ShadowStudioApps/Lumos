@@ -8,7 +8,7 @@ namespace Prism
 {
     static class AppVersion
     {
-        public const string Number = "0.1.5";
+        public const string Number = "0.1.6";
         public const string Display = Number + "-beta";
     }
 }

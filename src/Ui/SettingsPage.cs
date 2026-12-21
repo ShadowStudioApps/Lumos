@@ -162,7 +162,23 @@ namespace Prism
             checkUpdates = SettingsButton("Check for updates", "\uE895");
             checkUpdates.Width = Dpi.S(196);
             checkUpdates.Click += delegate { CheckUpdates(true); };
-            LumosLayout.AddBlock(rows, SettingsRow("Updates", "Check GitHub for new versions, including beta releases.", checkUpdates));
+            installUpdate = new LumosButton { Text = "Update", Primary = true, Width = Dpi.S(112), Height = Dpi.S(40), Visible = false,
+                Margin = new Padding(Dpi.S(8), 0, 0, 0) };
+            installUpdate.Click += delegate { StartUpdateFromAbout(); };
+            viewReleaseButton = SettingsButton("View release", "\uE8A7");
+            viewReleaseButton.Width = Dpi.S(142);
+            viewReleaseButton.Visible = false;
+            viewReleaseButton.Margin = new Padding(Dpi.S(8), 0, 0, 0);
+            viewReleaseButton.Click += delegate { if (availableRelease != null) OpenRelease(availableRelease.Tag); };
+            var updateActions = new FlowLayoutPanel
+            {
+                AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink, WrapContents = false,
+                BackColor = LumosTheme.Surface, Margin = new Padding(Dpi.S(12), 0, 0, 0), Anchor = AnchorStyles.Right,
+            };
+            updateActions.Controls.Add(checkUpdates);
+            updateActions.Controls.Add(viewReleaseButton);
+            updateActions.Controls.Add(installUpdate);
+            LumosLayout.AddBlock(rows, SettingsRowWithControl("Updates", "Check GitHub for new versions, including beta releases.", updateActions, out updatesDetail));
             LumosLayout.AddBlock(rows, new Panel { Height = Math.Max(1, Dpi.S(1)), BackColor = LumosTheme.Border, Margin = new Padding(Dpi.S(4), Dpi.S(8), Dpi.S(4), Dpi.S(8)) });
             var automatic = new LumosButton { Switch = true, Width = Dpi.S(104),
                 AccessibleRole = AccessibleRole.CheckButton, AccessibleName = "Check for updates automatically",
@@ -181,7 +197,7 @@ namespace Prism
                 automatic.Text = automatic.Selected ? "On" : "Off";
                 CheckUpdates(false);
             };
-            LumosLayout.AddBlock(rows, SettingsRow("Check for updates automatically", "At most once every 24 hours. Lumos never installs updates.", automatic));
+            LumosLayout.AddBlock(rows, SettingsRow("Check for updates automatically", "At most once every 24 hours. You always choose when to install.", automatic));
             card.Controls.Add(rows);
             return card;
         }
@@ -205,21 +221,68 @@ namespace Prism
         }
 
         LumosButton checkUpdates;
-        string notifiedTag;
+        LumosButton installUpdate;
+        LumosButton viewReleaseButton;
+        Label updatesDetail;
+        ReleaseInfo availableRelease;
+        bool updateDialogOpen;
 
         void StartUpdateSchedule()
         {
             var timer = new Timer { Interval = 60 * 60 * 1000 };
             timer.Tick += delegate { CheckUpdates(false); };
             Disposed += delegate { timer.Dispose(); };
-            tray.BalloonTipClicked += delegate { if (notifiedTag != null) OpenRelease(notifiedTag); };
+            tray.BalloonTipClicked += delegate { if (availableRelease != null) ShowUpdateDialog(availableRelease, false); };
             timer.Start();
             CheckUpdates(false);
         }
 
         void OpenRelease(string tag)
         {
-            OpenLink(WebLinks.Repo + "/releases/tag/" + Uri.EscapeDataString(tag));
+            OpenLink(Updates.ReleasePageUrl(tag));
+        }
+
+        void UpdateAboutRow(ReleaseInfo release, string message)
+        {
+            availableRelease = release;
+            if (updatesDetail != null) updatesDetail.Text = message;
+            if (installUpdate != null) installUpdate.Visible = release != null && release.CanInstall;
+            if (viewReleaseButton != null) viewReleaseButton.Visible = release != null && !release.CanInstall;
+        }
+
+        void StartUpdateFromAbout()
+        {
+            if (availableRelease == null) return;
+            ShowUpdateDialog(availableRelease, true);
+        }
+
+        void ShowUpdateDialog(ReleaseInfo release, bool startDownloading)
+        {
+            if (release == null || updateDialogOpen || IsDisposed || Disposing) return;
+            updateDialogOpen = true;
+            try
+            {
+                bool hidden = !Visible || WindowState == FormWindowState.Minimized;
+                DialogResult result;
+                using (var dlg = new UpdateDialog(release, Application.ExecutablePath, hidden, startDownloading,
+                    delegate(string skippedTag)
+                    {
+                        settings.SkippedUpdateTag = skippedTag;
+                        try { settings.Save(); } catch (Exception ex) { Log.Warn("Could not save skipped update: " + ex.Message); }
+                    },
+                    OpenLink))
+                {
+                    result = !hidden ? dlg.ShowDialog(this) : dlg.ShowDialog();
+                }
+                if (result == DialogResult.OK)
+                {
+                    // Close MainForm only after UpdateDialog's modal loop has exited.
+                    try { settings.Save(); } catch (Exception ex) { Log.Warn("Could not save settings before update: " + ex.Message); }
+                    exiting = true;
+                    Close();
+                }
+            }
+            finally { updateDialogOpen = false; }
         }
 
         async void CheckUpdates(bool manual)
@@ -228,30 +291,37 @@ namespace Prism
             long now = DateTime.UtcNow.Ticks;
             if (!manual && !Updates.Due(settings, now)) return;
             checkUpdates.Enabled = false;
+            if (manual && updatesDetail != null) updatesDetail.Text = "Checking GitHub for updates...";
             try
             {
                 // Persist the attempt before contacting GitHub, including failed checks.
                 settings.LastUpdateCheckUtcTicks = now;
                 settings.Save();
-                string tag = await Updates.CheckAsync();
+                ReleaseInfo release = await Updates.CheckReleaseAsync();
                 if (IsDisposed || Disposing) return;
-                if (manual)
+                if (release == null)
                 {
-                    if (tag == null) MessageBox.Show(this, "Lumos is up to date.", "Lumos");
-                    else if (ConfirmAction("Update available", "Lumos " + tag + " is available. Open its release page on GitHub?", "View release"))
-                        OpenRelease(tag);
+                    UpdateAboutRow(null, "Lumos is up to date.");
+                    if (manual) MessageBox.Show(this, "Lumos is up to date.", "Lumos");
                 }
-                else if (settings.AutoUpdates && tag != null)
+                else
                 {
-                    notifiedTag = tag;
-                    tray.ShowBalloonTip(10000, "Lumos update available", "Click to view " + tag + " on GitHub.", ToolTipIcon.Info);
+                    string summary = release.CanInstall
+                        ? "Lumos " + release.Tag + " is available."
+                        : "Lumos " + release.Tag + " is available, but cannot be installed automatically: " + release.InstallProblem;
+                    UpdateAboutRow(release, summary);
+                    if (!manual && Updates.ShouldNotify(settings, release.Tag))
+                        tray.ShowBalloonTip(10000, "Lumos " + release.Tag + " is available", "Click to update Lumos or choose Later.", ToolTipIcon.Info);
                 }
             }
             catch (Exception ex)
             {
                 Log.Warn("Update check failed: " + ex.Message);
-                if (manual && !IsDisposed && !Disposing)
-                    MessageBox.Show(this, "Could not check for updates: " + ex.Message, "Lumos");
+                if (!IsDisposed && !Disposing)
+                {
+                    if (manual && updatesDetail != null) updatesDetail.Text = "Could not check for updates: " + ex.Message;
+                    if (manual) MessageBox.Show(this, "Could not check for updates: " + ex.Message, "Lumos");
+                }
             }
             finally { if (!IsDisposed && !Disposing) checkUpdates.Enabled = true; }
         }
@@ -329,6 +399,18 @@ namespace Prism
 
         static Control SettingsRow(string title, string detail, LumosButton action)
         {
+            Label unused;
+            if (action != null)
+            {
+                action.Anchor = AnchorStyles.Right;
+                action.Height = Dpi.S(40);
+                action.Margin = new Padding(Dpi.S(12), 0, 0, 0);
+            }
+            return SettingsRowWithControl(title, detail, action, out unused);
+        }
+
+        static Control SettingsRowWithControl(string title, string detail, Control action, out Label captionLabel)
+        {
             var row = new TableLayoutPanel
             {
                 AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink, BackColor = LumosTheme.Surface,
@@ -339,7 +421,8 @@ namespace Prism
             copy.Dock = DockStyle.Fill;
             var label = LumosLayout.TextLabel(title, LumosTheme.Text, 11, true);
             label.Margin = new Padding(0, 0, 0, Dpi.S(4));
-            var caption = LumosLayout.TextLabel(detail, LumosTheme.Muted, 9, false);
+            captionLabel = LumosLayout.TextLabel(detail, LumosTheme.Muted, 9, false);
+            var caption = captionLabel;
             copy.SizeChanged += delegate
             {
                 label.MaximumSize = caption.MaximumSize = new Size(copy.ClientSize.Width, 0);
@@ -350,9 +433,6 @@ namespace Prism
             if (action != null)
             {
                 row.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
-                action.Anchor = AnchorStyles.Right;
-                action.Height = Dpi.S(40);
-                action.Margin = new Padding(Dpi.S(12), 0, 0, 0);
                 row.Controls.Add(action, 1, 0);
             }
             return row;

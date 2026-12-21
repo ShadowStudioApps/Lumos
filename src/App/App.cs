@@ -23,7 +23,8 @@ namespace Prism
         public int OpenRgbPort = OpenRgbSdk.DefaultPort;
         public readonly System.Collections.Generic.HashSet<string> OpenRgbApprovals =
             new System.Collections.Generic.HashSet<string>(StringComparer.OrdinalIgnoreCase);
-        public bool AutoUpdates;
+        public bool AutoUpdates = true;
+        public string SkippedUpdateTag = "";
         public bool OffOnPowerDown = true;
         public long LastUpdateCheckUtcTicks;
         // Id of a software effect (Effects\*); empty = the hardware effect above.
@@ -122,7 +123,10 @@ namespace Prism
                             if (int.TryParse(v, out n)) s.Speed = Math.Max(0, Math.Min(9, n));
                             break;
                         case "offOnPowerDown": s.OffOnPowerDown = v != "0"; break;
-                        case "autoUpdates": s.AutoUpdates = v == "1"; break;
+                        // New key so legacy autoUpdates=0 written by older builds does not silence
+                        // automatic update checks after upgrading to the on-by-default behavior.
+                        case "autoUpdateChecks": s.AutoUpdates = v != "0"; break;
+                        case "skippedUpdateTag": s.SkippedUpdateTag = v; break;
                         case "lastUpdateCheckUtc":
                             long ticks;
                             if (long.TryParse(v, NumberStyles.None, CultureInfo.InvariantCulture, out ticks)
@@ -210,7 +214,8 @@ namespace Prism
                 "brightness=" + Brightness,
                 "speed=" + Speed,
                 "offOnPowerDown=" + (OffOnPowerDown ? "1" : "0"),
-                "autoUpdates=" + (AutoUpdates ? "1" : "0"),
+                "autoUpdateChecks=" + (AutoUpdates ? "1" : "0"),
+                "skippedUpdateTag=" + (SkippedUpdateTag ?? ""),
                 "lastUpdateCheckUtc=" + LastUpdateCheckUtcTicks.ToString(CultureInfo.InvariantCulture),
                 "plugins=" + (AllowCodePlugins ? "1" : "0"),
                 "openRgb=" + (OpenRgbEnabled ? "1" : "0"),

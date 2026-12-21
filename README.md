@@ -82,7 +82,7 @@ Custom effects are data-only JSON files, one per effect, up to 64 KiB each. Lumo
 
 ## Version, updates and problem reports
 
-The **About** page shows the version and build date. Check GitHub manually or enable automatic checks (off by default, at most once per 24 hours). Checks include prereleases and only offer to open the release page.
+The **About** page shows the version and build date. Automatic update checks are on by default (at most once per 24 hours, including prereleases), and you can turn them off or check manually on the **About** page. Lumos never downloads or installs an update until you click **Update**. Choosing **Later** silences notifications for that version while keeping the **Update** button on the **About** page. Updates download `Lumos.exe` over HTTPS from `ShadowStudioApps/Lumos` releases on GitHub, verify the release's `sha256:` digest before and after closing Lumos, keep a backup of the previous executable (`Lumos.exe.bak`), replace it in place in a visible Windows PowerShell console, and restart Lumos automatically.
 
 **Settings → Diagnostics → Device report → Export report** saves hardware details and model-level IDs. **Report a problem** includes the Windows build and up to 200 recent log lines. Both exports redact the current Windows user and computer names, local paths, labeled serial numbers, and device instance paths. Review the file for personal information before attaching it to a GitHub issue. Nothing is uploaded automatically.
 
