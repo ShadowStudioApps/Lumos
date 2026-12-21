@@ -50,6 +50,7 @@ namespace Prism
             path = edit ? source.FilePath : null;
             demoColor = settings.Color;
             demoSpeed = settings.Speed;
+            preview.ShowSampleWhenEmpty = true;
             preview.Configure(devices, configuration);
             colors = new List<Color>(source == null ? new[] { Color.FromArgb(31, 218, 231),
                 Color.FromArgb(101, 80, 255), Color.FromArgb(239, 83, 181) } : source.Stops);

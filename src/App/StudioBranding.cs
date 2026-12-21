@@ -90,7 +90,9 @@ namespace Prism
             e.Graphics.Clear(LumosTheme.Sidebar);
             if (hover || focus)
                 LumosTheme.Rounded(e.Graphics, ClientRectangle, Dpi.S(9), LumosTheme.Hover, focus ? LumosTheme.Accent : Color.Empty);
-            e.Graphics.DrawImageUnscaled(mark, Dpi.S(5), (Height - mark.Height) / 2);
+            int mx = Dpi.S(5), my = (Height - mark.Height) / 2;
+            e.Graphics.DrawImage(mark, new Rectangle(mx, my, mark.Width, mark.Height),
+                0, 0, mark.Width, mark.Height, GraphicsUnit.Pixel);
             int start = Dpi.S(39);
             TextRenderer.DrawText(e.Graphics, Text, Font, new Rectangle(start, 0, Width - start, Height),
                 hover || focus ? LumosTheme.Text : LumosTheme.Muted,

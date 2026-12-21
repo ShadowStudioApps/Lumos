@@ -492,6 +492,7 @@ namespace Prism
             UpdateOpenRgbStatus();
             retry.Interval = lighting.RetryPending ? 1000 : 15000;
             preview.Configure(lighting.Devices, settings);
+            LayoutLightingTop(lightingTop);
             UpdateLightingControls();
             bool anyError = !ok || lighting.HasErrors;
             devices.RefreshDevices();

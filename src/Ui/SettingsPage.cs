@@ -9,6 +9,7 @@ namespace Prism
     sealed partial class MainForm
     {
         Panel settingsPage;
+        Panel aboutPage;
         Control aboutCard;
         Label openRgbStatus;
 
@@ -22,9 +23,9 @@ namespace Prism
             settingsPage = new Panel { AutoScroll = true, BackColor = LumosTheme.Background };
             DarkChrome.Scrollbars(settingsPage);
             var rows = LumosLayout.Column();
-            rows.Padding = new Padding(Dpi.S(30), Dpi.S(22), Dpi.S(30), Dpi.S(18));
-            var title = LumosLayout.TextLabel("Settings", LumosTheme.Text, 25, true);
-            title.Margin = new Padding(0, 0, 0, Dpi.S(20));
+            rows.Padding = new Padding(Dpi.S(22), Dpi.S(20), Dpi.S(22), Dpi.S(18));
+            var title = LumosLayout.TextLabel("Settings", LumosTheme.Text, 19, true);
+            title.Margin = new Padding(0, 0, 0, Dpi.S(16));
             LumosLayout.AddBlock(rows, title);
             LumosLayout.AddBlock(rows, settingsStatus);
             settingsStatus.Hide();
@@ -79,6 +80,7 @@ namespace Prism
                 string.Format("Connect to a running SDK server at 127.0.0.1:{0}. Enable individual controllers in Devices.", settings.OpenRgbPort),
                 bridgeToggle));
             openRgbStatus = LumosLayout.TextLabel(lighting.OpenRgbStatus, LumosTheme.Muted, 9, false);
+            openRgbStatus.Margin = new Padding(0, 0, 0, Dpi.S(14));
             LumosLayout.AddBlock(rows, openRgbStatus);
 
             LumosLayout.AddBlock(rows, LumosLayout.SectionHeading("Diagnostics"));
@@ -108,12 +110,23 @@ namespace Prism
             diagnostics.Padding = new Padding(Dpi.S(8));
             diagnostics.Controls.Add(tools);
             LumosLayout.AddBlock(rows, diagnostics);
-
-            LumosLayout.AddBlock(rows, LumosLayout.SectionHeading("About"));
-            aboutCard = BuildAboutCard();
-            LumosLayout.AddBlock(rows, aboutCard);
             LumosLayout.AddScrollableRows(settingsPage, rows);
             return settingsPage;
+        }
+
+        Control BuildAboutPage()
+        {
+            aboutPage = new Panel { AutoScroll = true, BackColor = LumosTheme.Background };
+            DarkChrome.Scrollbars(aboutPage);
+            var rows = LumosLayout.Column();
+            rows.Padding = new Padding(Dpi.S(22), Dpi.S(20), Dpi.S(22), Dpi.S(18));
+            var title = LumosLayout.TextLabel("About", LumosTheme.Text, 19, true);
+            title.Margin = new Padding(0, 0, 0, Dpi.S(16));
+            LumosLayout.AddBlock(rows, title);
+            aboutCard = BuildAboutCard();
+            LumosLayout.AddBlock(rows, aboutCard);
+            LumosLayout.AddScrollableRows(aboutPage, rows);
+            return aboutPage;
         }
 
         Control BuildAboutCard()
@@ -129,7 +142,7 @@ namespace Prism
             row.Controls.Add(new PictureBox { Image = studio.About, Size = studio.About.Size, Anchor = AnchorStyles.Left,
                 AccessibleName = "Shadow Studio logo", Margin = new Padding(0, 0, Dpi.S(16), 0) }, 0, 0);
             var copy = LumosLayout.Column();
-            LumosLayout.AddBlock(copy, LumosLayout.TextLabel("Lumos", LumosTheme.Text, 15, true));
+            LumosLayout.AddBlock(copy, LumosLayout.TextLabel("Lumos", LumosTheme.Text, 18, true));
             LumosLayout.AddBlock(copy, LumosLayout.TextLabel("by Shadow Studio", LumosTheme.Accent, 10, false));
             var details = new FlowLayoutPanel { AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink,
                 Margin = new Padding(0, Dpi.S(5), 0, 0) };
@@ -143,11 +156,14 @@ namespace Prism
             row.Controls.Add(copy, 1, 0);
             var rows = LumosLayout.Column();
             rows.BackColor = LumosTheme.Surface;
+            row.Margin = new Padding(0, 0, 0, Dpi.S(14));
             LumosLayout.AddBlock(rows, row);
+            LumosLayout.AddBlock(rows, new Panel { Height = Math.Max(1, Dpi.S(1)), BackColor = LumosTheme.Border, Margin = new Padding(Dpi.S(4), 0, Dpi.S(4), Dpi.S(10)) });
             checkUpdates = SettingsButton("Check for updates", "\uE895");
             checkUpdates.Width = Dpi.S(196);
             checkUpdates.Click += delegate { CheckUpdates(true); };
             LumosLayout.AddBlock(rows, SettingsRow("Updates", "Check GitHub for new versions, including beta releases.", checkUpdates));
+            LumosLayout.AddBlock(rows, new Panel { Height = Math.Max(1, Dpi.S(1)), BackColor = LumosTheme.Border, Margin = new Padding(Dpi.S(4), Dpi.S(8), Dpi.S(4), Dpi.S(8)) });
             var automatic = new LumosButton { Switch = true, Width = Dpi.S(104),
                 AccessibleRole = AccessibleRole.CheckButton, AccessibleName = "Check for updates automatically",
                 Selected = settings.AutoUpdates, Text = settings.AutoUpdates ? "On" : "Off" };

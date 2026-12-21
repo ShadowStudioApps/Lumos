@@ -1,4 +1,5 @@
 using System;
+using System.Drawing;
 using System.Windows.Forms;
 
 namespace Prism
@@ -10,28 +11,17 @@ namespace Prism
         Settings draft;
         Settings DisplaySettings { get { return draft ?? settings; } }
         IEffect activeEffect;
-        readonly Label previewState = new Label { Dock = DockStyle.Fill, AutoEllipsis = true,
-            TextAlign = System.Drawing.ContentAlignment.MiddleLeft, UseMnemonic = false };
-        readonly Label brightnessHint = new Label { Dock = DockStyle.Bottom, Height = Dpi.S(20),
-            Font = new System.Drawing.Font("Segoe UI", 8.5f), ForeColor = LumosTheme.Muted,
-            AutoEllipsis = true, TextAlign = System.Drawing.ContentAlignment.MiddleLeft };
-        readonly LumosButton applyPreview = new LumosButton { Text = "Apply", Selected = true };
-        readonly LumosButton cancelPreview = new LumosButton { Text = "Cancel" };
-
-        Control PreviewActions()
-        {
-            var row = new Panel { Height = Dpi.S(44), Margin = new Padding(0, Dpi.S(8), 0, Dpi.S(12)) };
-            applyPreview.Width = cancelPreview.Width = Dpi.S(86);
-            applyPreview.Dock = cancelPreview.Dock = DockStyle.Right;
-            row.Controls.Add(previewState);
-            row.Controls.Add(brightnessHint);
-            row.Controls.Add(cancelPreview);
-            row.Controls.Add(new Panel { Width = Dpi.S(7), Dock = DockStyle.Right });
-            row.Controls.Add(applyPreview);
-            cancelPreview.Click += delegate { CancelPreview(); };
-            applyPreview.Click += delegate { ApplyPreview(); };
-            return row;
-        }
+        readonly Label sideEffectName = new Label { AutoSize = false, AutoEllipsis = true,
+            Font = new Font("Segoe UI", 12.5f, FontStyle.Bold), ForeColor = LumosTheme.Text,
+            UseMnemonic = false, Margin = Padding.Empty };
+        readonly Label previewState = new Label { AutoSize = false, AutoEllipsis = true,
+            Font = new Font("Segoe UI", 8.5f), ForeColor = LumosTheme.Muted,
+            UseMnemonic = false, Margin = Padding.Empty };
+        readonly Label brightnessHint = new Label { AutoSize = false, AutoEllipsis = true,
+            Font = new Font("Segoe UI", 8.2f), ForeColor = LumosTheme.Muted,
+            UseMnemonic = false, Margin = Padding.Empty };
+        readonly LumosButton applyPreview = new LumosButton { Text = "Apply to all devices", Primary = true };
+        readonly LumosButton cancelPreview = new LumosButton { Text = "Cancel preview" };
 
         void SelectPreview(string id)
         {
