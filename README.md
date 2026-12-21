@@ -4,9 +4,9 @@ Lumos is a Windows tray app by Shadow Studio that synchronizes RGB lighting acro
 
 ## Screenshots
 
-Selecting an effect previews it on a drawing of the PC at full brightness. The lights change only when you press **Apply**.
+Selecting an effect previews it on a drawing of the PC at full brightness. The lights change only when you press **Apply to all devices**.
 
-![Choosing an effect: the preview, the Apply and Cancel buttons and the Library](docs/screenshots/preview-before-apply.png)
+![Choosing an effect: the preview, the Apply to all devices and Cancel preview buttons and the Library](docs/screenshots/preview-before-apply.png)
 
 ![The Library with an effect running on the lights](docs/screenshots/lighting-library.png)
 
@@ -73,7 +73,7 @@ Start-Process cmd.exe -Verb RunAs -ArgumentList ('/k ""{0}""' -f (Resolve-Path .
 ## Lighting and custom effects
 
 - **Settings → Turn lights off on shutdown and sleep** is on by default and also covers restart and sign-out. Lumos restores your saved lighting at startup, on wake or after a cancelled shutdown. A controller on standby power may relight on its own. Lumos never saves an off state to its firmware.
-- Select a different effect to preview it at full brightness. **Apply** changes the lights. **Cancel** returns to the active effect.
+- Select a different effect to preview it at full brightness. **Apply to all devices** changes the lights. **Cancel preview** returns to the active effect.
 - The **Library** shows the 38 built-in designs followed by your own effects. Open any card's **…** menu to **Edit**, **Duplicate**, or **Export...** (plus **Delete** for your own effects). Editing a built-in Library design lets you customize its colors and **Use Lighting color first** setting; edited Library cards show an **Edited** tag and add **Reset to default** in their menu.
 - Choose **New effect** to create a gradient wave, comet, pulse, sparkle, color fade, scanner, meteor rain, color wipe, collide, twinkle, ripple, heartbeat, aurora or fireflies. Pick two to five colors (or use **Suggest colors** for harmonious palettes) and adjust the motion in the editor. Twinkle and fireflies also support a single color.
 - Choose **Export...** from a card menu to save a JSON file (exporting an edited Library design includes its current colors). Use **Import effect...** on the Lighting page to load one. If a personal effect already has that ID, choose whether to replace it or keep a copy.
@@ -82,7 +82,7 @@ Custom effects are data-only JSON files, one per effect, up to 64 KiB each. Lumo
 
 ## Version, updates and problem reports
 
-**Settings → About** shows the version and build date. Check GitHub manually or enable automatic checks (off by default, at most once per 24 hours). Checks include prereleases and only offer to open the release page.
+The **About** page shows the version and build date. Check GitHub manually or enable automatic checks (off by default, at most once per 24 hours). Checks include prereleases and only offer to open the release page.
 
 **Settings → Diagnostics → Device report → Export report** saves hardware details and model-level IDs. **Report a problem** includes the Windows build and up to 200 recent log lines. Both exports redact the current Windows user and computer names, local paths, labeled serial numbers, and device instance paths. Review the file for personal information before attaching it to a GitHub issue. Nothing is uploaded automatically.
 
