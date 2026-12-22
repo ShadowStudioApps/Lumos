@@ -9,7 +9,8 @@ namespace Prism
     sealed class UpdateDialog : Form
     {
         readonly ReleaseInfo release;
-        readonly string targetExe;
+        readonly string runningExe;
+        readonly bool isPortable;
         readonly bool startHidden;
         readonly Action<string> onLater;
         readonly Action<string> onOpenLink;
@@ -29,11 +30,12 @@ namespace Prism
         bool launched;
         bool failed;
 
-        public UpdateDialog(ReleaseInfo release, string targetExe, bool startHidden, bool startDownloading,
+        public UpdateDialog(ReleaseInfo release, string runningExe, bool startHidden, bool startDownloading,
             Action<string> onLater, Action<string> onOpenLink)
         {
             this.release = release;
-            this.targetExe = targetExe;
+            this.runningExe = runningExe;
+            this.isPortable = !SecureInstall.IsInstalledPath(runningExe, SecureInstall.InstalledExePath);
             this.startHidden = startHidden;
             this.startDownloading = startDownloading;
             this.onLater = onLater;
@@ -57,9 +59,18 @@ namespace Prism
             heading = LumosLayout.SectionHeading("Lumos " + release.Tag + " is available");
             LumosLayout.AddBlock(rows, heading);
 
-            string body = release.CanInstall
-                ? "Download and install Lumos " + release.Tag + " now? Lumos will close, verify the download, replace itself, and restart automatically."
-                : release.InstallProblem + " You can open the release page on GitHub instead.";
+            string upgradeProblem = null;
+            bool canUpgrade = release.CanInstall && (LumosData.IsTest || Updates.CanUpgradeTarget(release, SecureInstall.InstalledExePath, out upgradeProblem));
+            string body;
+            if (!release.CanInstall)
+                body = release.InstallProblem + " You can open the release page on GitHub instead.";
+            else if (!canUpgrade)
+                body = upgradeProblem;
+            else if (isPortable)
+                body = "Download and install Lumos " + release.Tag + " to " + SecureInstall.InstalledDir
+                    + "? Your portable copy will not be changed or deleted, and Lumos will restart from the installed folder.";
+            else
+                body = "Download and install Lumos " + release.Tag + " now? Lumos will close, verify the download, replace itself, and restart automatically.";
             message = LumosLayout.TextLabel(body, LumosTheme.Muted, 10, false);
             message.UseMnemonic = false;
             message.MaximumSize = new Size(Dpi.S(412), 0);
@@ -86,7 +97,7 @@ namespace Prism
             secondaryButton = new LumosButton { Text = "Later", Size = new Size(Dpi.S(112), Dpi.S(38)) };
             viewButton = new LumosButton { Text = "View release", Size = new Size(Dpi.S(126), Dpi.S(38)) };
 
-            primaryButton.Visible = release.CanInstall;
+            primaryButton.Visible = canUpgrade;
             viewButton.Visible = !release.CanInstall;
 
             primaryButton.Click += delegate { BeginUpdate(); };
@@ -99,13 +110,13 @@ namespace Prism
             LumosLayout.AddBlock(rows, buttons);
 
             Controls.Add(rows);
-            AcceptButton = release.CanInstall ? primaryButton : viewButton;
+            AcceptButton = canUpgrade ? primaryButton : (viewButton.Visible ? viewButton : secondaryButton);
             CancelButton = secondaryButton;
 
             Load += delegate
             {
                 ClientSize = new Size(ClientSize.Width, rows.Height + 2);
-                if (startDownloading && release.CanInstall) BeginUpdate();
+                if (startDownloading && canUpgrade) BeginUpdate();
             };
             FormClosing += delegate
             {
@@ -205,7 +216,7 @@ namespace Prism
                 secondaryButton.Enabled = false;
 
                 string[] launchArgs = startHidden ? new[] { "--hidden" } : null;
-                Updates.LaunchInstaller(targetExe, staged, release, System.Diagnostics.Process.GetCurrentProcess().Id, launchArgs);
+                Updates.LaunchInstaller(staged, release, System.Diagnostics.Process.GetCurrentProcess().Id, launchArgs);
                 launched = true;
                 downloading = false;
                 DialogResult = DialogResult.OK;

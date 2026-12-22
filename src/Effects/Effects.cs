@@ -19,8 +19,8 @@ namespace Prism
         public double CycleSeconds { get { return 2 + Speed * 2; } }
     }
 
-    // A software effect: Prism calls ColorFor for every device on every frame and sends the
-    // result (rate-limited per device). Plugins implement this in a DLL under <Prism>\effects.
+    // A software effect: Lumos calls ColorFor for every device on every frame and sends the
+    // result (rate-limited per device).
     public interface IEffect
     {
         string Id { get; }
@@ -48,7 +48,7 @@ namespace Prism
 
     public static class EffectRegistry
     {
-        // CodePlugins appends opt-in effects after these built-ins.
+        // Loads built-in and Library effects only. External code plugins are not supported.
         public static List<IEffect> Load(List<string> problems)
         {
             var list = new List<IEffect> { new BreathingEffect(), new FlashEffect(), new ColorCycleEffect(), new RainbowSyncEffect(), new GpuTemperatureEffect() };

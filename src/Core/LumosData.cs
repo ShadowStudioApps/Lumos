@@ -28,7 +28,7 @@ namespace Prism
             // the old folder intact and the next launch can retry the migration.
             string staging = destination + ".migration-" + Guid.NewGuid().ToString("N");
             Directory.CreateDirectory(staging);
-            // Only an explicit choice in Lumos can authorize administrator-level DLLs.
+            // Strip legacy code-plugin opt-in entries during migration; external plugins are no longer supported.
             string ini = Path.Combine(legacy, "settings.ini");
             if (File.Exists(ini))
             {
@@ -38,7 +38,6 @@ namespace Prism
                     int eq = line.IndexOf('=');
                     return eq >= 0 && line.Substring(0, eq).Trim() == "plugins";
                 });
-                lines.Add("plugins=0");
                 File.WriteAllLines(Path.Combine(staging, "settings.ini"), lines);
             }
             CopyIfPresent(legacy, staging, "devices.user.json");

@@ -75,7 +75,7 @@ namespace Prism
             string[] entries = Array.ConvertAll(new[] { "hang", "fail", "writer", "ok" }, id =>
                 "{\"id\":\"" + id + "\",\"driver\":\"power-test\",\"status\":\"verified\"}");
             File.WriteAllText(DeviceDatabase.UserFile, "{\"devices\":[" + string.Join(",", entries) + "]}");
-            using (var lighting = new LightingService(false))
+            using (var lighting = new LightingService())
             {
                 lighting.Plugins.Drivers.Clear();
                 lighting.Plugins.Drivers.Add(driver.Id, driver);

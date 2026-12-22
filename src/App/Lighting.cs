@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.IO;
 using System.Linq;
 using System.Security.Principal;
 using System.Threading;
@@ -7,6 +8,50 @@ using System.Threading.Tasks;
 
 namespace Prism
 {
+    // Built-in drivers and effects only. External DLL plugins are no longer supported.
+    sealed class CodePlugins
+    {
+        public const string UnsupportedMessage = "Code plugins are no longer supported; ignoring DLL files in drivers\\ or effects\\.";
+        public readonly Dictionary<string, IDriver> Drivers;
+        public readonly List<IEffect> Effects;
+        public readonly List<string> Problems = new List<string>();
+
+        public CodePlugins() : this(AppDomain.CurrentDomain.BaseDirectory) { }
+
+        internal CodePlugins(string baseDir)
+        {
+            Drivers = DriverRegistry.Load(Problems);
+            Effects = EffectRegistry.Load(Problems);
+            WarnIfExternalDllsPresent(baseDir);
+        }
+
+        internal static bool HasExternalDlls(string baseDir)
+        {
+            if (string.IsNullOrEmpty(baseDir) || !Directory.Exists(baseDir)) return false;
+            foreach (string folder in new[] { "drivers", "effects" })
+            {
+                string dir = Path.Combine(baseDir, folder);
+                try
+                {
+                    if (!Directory.Exists(dir)) continue;
+                    if ((File.GetAttributes(dir) & FileAttributes.ReparsePoint) != 0) continue;
+                    foreach (string entry in Directory.GetFiles(dir, "*.dll", SearchOption.TopDirectoryOnly))
+                        if (string.Equals(Path.GetExtension(entry), ".dll", StringComparison.OrdinalIgnoreCase))
+                            return true;
+                }
+                catch { }
+            }
+            return false;
+        }
+
+        internal static bool WarnIfExternalDllsPresent(string baseDir)
+        {
+            if (!HasExternalDlls(baseDir)) return false;
+            Log.Info(UnsupportedMessage);
+            return true;
+        }
+    }
+
     // Result of one detection pass, for the Devices page.
     sealed class DetectReport
     {
@@ -54,11 +99,11 @@ namespace Prism
         List<IEffect> effects;
         public readonly CodePlugins Plugins;
 
-        public LightingService(bool allowCodePlugins, string lampArrayTestTarget = null)
+        public LightingService(string lampArrayTestTarget = null)
         {
             this.lampArrayTestTarget = lampArrayTestTarget;
             PawnSmbus.Report = Log.Info;
-            Plugins = new CodePlugins(allowCodePlugins);
+            Plugins = new CodePlugins();
         }
 
         void EnsureEffects()

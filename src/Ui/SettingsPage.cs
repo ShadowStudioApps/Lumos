@@ -54,9 +54,6 @@ namespace Prism
             LumosLayout.AddBlock(rows, SettingsCard(powerLabel,
                 "Also applies on restart and sign-out. Your saved lighting returns on startup or wake.", power));
 
-            LumosLayout.AddBlock(rows, LumosLayout.SectionHeading("Code plugins"));
-            LumosLayout.AddBlock(rows, PluginCard());
-
             const string bridgeLabel = "OpenRGB SDK bridge";
             LumosLayout.AddBlock(rows, LumosLayout.SectionHeading("Lighting bridge"));
             var bridgeToggle = new LumosButton { Switch = true, Width = Dpi.S(104),
@@ -306,11 +303,17 @@ namespace Prism
                 }
                 else
                 {
-                    string summary = release.CanInstall
-                        ? "Lumos " + release.Tag + " is available."
-                        : "Lumos " + release.Tag + " is available, but cannot be installed automatically: " + release.InstallProblem;
+                    string upgradeProblem = null;
+                    bool canUpgrade = release.CanInstall && (LumosData.IsTest || Updates.CanUpgradeTarget(release, SecureInstall.InstalledExePath, out upgradeProblem));
+                    string summary;
+                    if (!release.CanInstall)
+                        summary = "Lumos " + release.Tag + " is available, but cannot be installed automatically: " + release.InstallProblem;
+                    else if (!canUpgrade)
+                        summary = upgradeProblem;
+                    else
+                        summary = "Lumos " + release.Tag + " is available.";
                     UpdateAboutRow(release, summary);
-                    if (!manual && Updates.ShouldNotify(settings, release.Tag))
+                    if (!manual && canUpgrade && Updates.ShouldNotify(settings, release.Tag))
                         tray.ShowBalloonTip(10000, "Lumos " + release.Tag + " is available", "Click to update Lumos or choose Later.", ToolTipIcon.Info);
                 }
             }
@@ -324,57 +327,6 @@ namespace Prism
                 }
             }
             finally { if (!IsDisposed && !Disposing) checkUpdates.Enabled = true; }
-        }
-
-        const string PluginWarning = "Lets Lumos load driver and effect DLLs. They run with administrator rights. Only enable this for files you trust.";
-
-        Control PluginCard()
-        {
-            var plugins = lighting.Plugins;
-            var toggle = new LumosButton { Switch = true, AccessibleName = "Allow code plugins",
-                AccessibleRole = AccessibleRole.CheckButton, Width = Dpi.S(104) };
-            var restart = LumosLayout.MakeBanner();
-            restart.Margin = new Padding(Dpi.S(9), Dpi.S(6), Dpi.S(9), Dpi.S(7));
-            restart.BackColor = LumosTheme.Selection;
-            restart.ForeColor = LumosTheme.Text;
-            var card = new LumosCard { Padding = new Padding(Dpi.S(8)), AutoSize = true,
-                AutoSizeMode = AutoSizeMode.GrowAndShrink, Margin = new Padding(0, 0, 0, Dpi.S(19)) };
-            var rows = LumosLayout.Column();
-            rows.BackColor = LumosTheme.Surface;
-            LumosLayout.AddBlock(rows, SettingsRow("Allow code plugins", PluginWarning + " Changes apply on next start.", toggle));
-            string count = plugins.Found + (plugins.Found == 1 ? " plugin file" : " plugin files");
-            string summary = !plugins.Enabled ? count + " found, not loaded" :
-                plugins.Loaded == plugins.Found ? count + " loaded" :
-                count + " found, " + plugins.Loaded + " loaded. See log for details.";
-            var statusLabel = LumosLayout.TextLabel(summary, LumosTheme.Accent, 9, false);
-            statusLabel.Margin = new Padding(Dpi.S(9), 0, Dpi.S(9), Dpi.S(7));
-            LumosLayout.AddBlock(rows, statusLabel);
-            LumosLayout.AddBlock(rows, restart);
-            card.Controls.Add(rows);
-
-            Action update = delegate
-            {
-                toggle.Selected = settings.AllowCodePlugins;
-                toggle.Text = toggle.Selected ? "On" : "Off";
-                LumosLayout.SetBanner(restart, toggle.Selected == plugins.Enabled ? "" : "Restart Lumos to apply");
-            };
-            toggle.Click += delegate
-            {
-                bool enable = !settings.AllowCodePlugins;
-                if (enable && !ConfirmAction("Enable code plugins?", PluginWarning, "Enable")) return;
-                settings.AllowCodePlugins = enable;
-                try { settings.Save(); }
-                catch (Exception ex)
-                {
-                    settings.AllowCodePlugins = !enable;
-                    LumosLayout.SetBanner(settingsStatus, "Could not save plugin settings: " + ex.Message);
-                    Log.Problem("Plugin settings", ex.Message);
-                    return;
-                }
-                update();
-            };
-            update();
-            return card;
         }
 
         void UpdateAutostartSwitch(bool enabled)

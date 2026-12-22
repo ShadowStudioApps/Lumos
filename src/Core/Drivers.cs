@@ -88,7 +88,7 @@ namespace Prism
         }
     }
 
-    // Diagnostics and the app start with built-ins only. CodePlugins handles opt-in DLLs.
+    // Built-in driver registry. External code plugins are not supported.
     public static class DriverRegistry
     {
         public static Dictionary<string, IDriver> Load(List<string> problems)

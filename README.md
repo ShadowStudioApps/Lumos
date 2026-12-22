@@ -2,6 +2,10 @@
 
 Lumos is a Windows tray app by Shadow Studio that synchronizes RGB lighting across a motherboard, graphics card and memory. It uses the devices' own static mode and draws animated effects on a shared clock. Closing the window keeps Lumos running in the tray.
 
+## Download
+
+Get the latest build from [Releases](https://github.com/ShadowStudioApps/Lumos/releases). Download `Lumos.exe` (or the zip with the license files), run it and approve the administrator prompt. Then turn on **Settings → Start with Windows** to install it into `Program Files\Lumos`. Lumos is beta software, and the executable is not code-signed, so Windows may warn before running it.
+
 ## Screenshots
 
 Selecting an effect previews it on a drawing of the PC at full brightness. The lights change only when you press **Apply to all devices**.
@@ -64,7 +68,7 @@ From PowerShell in the repository root, with Lumos closed, run
 
 The build uses the Windows compiler at `%WINDIR%\Microsoft.NET\Framework64\v4.0.30319\csc.exe` and C# 5. No NuGet restore is needed. `devices.json` and the signed `SmbusPIIX4.bin` module are built into `Lumos.exe`, so it runs on its own. Copies placed beside the exe take priority, which lets you edit `devices.json`.
 
-To replace a running build, run the following command from the repository root and approve the Windows elevation prompt. The script stops Lumos and legacy Prism processes, builds Lumos, runs DetectCheck and relaunches the app.
+To replace a running build, run the following command from the repository root and approve the Windows elevation prompt. The script stops Lumos and legacy Prism processes, builds Lumos, runs DetectCheck and relaunches the app. If **Start with Windows** is enabled, the newly built `bin\Lumos.exe` refreshes the protected copy in `Program Files\Lumos` and hands off to it automatically after a few seconds (while keeping `bin\Lumos.exe` in place).
 
 ~~~powershell
 Start-Process cmd.exe -Verb RunAs -ArgumentList ('/k ""{0}""' -f (Resolve-Path .\tools\rebuild-elevated.cmd).Path)
@@ -80,15 +84,23 @@ Start-Process cmd.exe -Verb RunAs -ArgumentList ('/k ""{0}""' -f (Resolve-Path .
 
 Custom effects are data-only JSON files, one per effect, up to 64 KiB each. Lumos saves user effects in `%APPDATA%\Lumos\effects`, Library color overrides in `%APPDATA%\Lumos\effects\overrides`, and also reads `effects` beside the executable. See the [examples](samples/). The [Library reference files](samples/library/) use reserved IDs. Give a new design a fresh GUID.
 
+## Start with Windows and protected install
+
+Enabling **Settings → Start with Windows** installs a copy of `Lumos.exe` (plus license/readme files) into `Program Files\Lumos\Lumos.exe`, restricts permissions so only `SYSTEM` and `Administrators` can modify it (`Users` have read and execute), adds an all-users Start Menu shortcut, and registers the elevated logon task strictly at that path. Lumos copies (never moves) itself and hands off to the installed copy after starting up cleanly.
+
+For security, Lumos never copies `drivers\`, `effects\`, `devices.json`, or PawnIO modules from a portable folder. Valid custom effect `*.json` files beside the old executable are preserved as data only in `%APPDATA%\Lumos\effects`.
+
+On every startup, Lumos checks the `Lumos` logon task. If it points outside `Program Files\Lumos\Lumos.exe`, Lumos installs and re-registers it (or deletes the unsafe task and shows a warning if installation fails). Legacy `Prism` startup entries use the same protected install routine. When launching a copy outside `Program Files\Lumos` while the task already points to the installed copy, Lumos refreshes the installed copy only if the launched copy is newer (or the same version with a different hash); an older copy hands off without downgrading. Turning **Start with Windows** off removes only the scheduled task and keeps the installed files.
+
 ## Version, updates and problem reports
 
-The **About** page shows the version and build date. Automatic update checks are on by default (at most once per 24 hours, including prereleases), and you can turn them off or check manually on the **About** page. Lumos never downloads or installs an update until you click **Update**. Choosing **Later** silences notifications for that version while keeping the **Update** button on the **About** page. Updates download `Lumos.exe` over HTTPS from `ShadowStudioApps/Lumos` releases on GitHub, verify the release's `sha256:` digest before and after closing Lumos, keep a backup of the previous executable (`Lumos.exe.bak`), replace it in place in a visible Windows PowerShell console, and restart Lumos automatically.
+The **About** page shows the version and build date. Automatic update checks are on by default (at most once per 24 hours, including prereleases), and you can turn them off or check manually on the **About** page. Lumos never downloads or installs an update until you click **Update**. Choosing **Later** silences notifications for that version while keeping the **Update** button on the **About** page. Updates download `Lumos.exe` over HTTPS from `ShadowStudioApps/Lumos` releases on GitHub, always install to `Program Files\Lumos\Lumos.exe` (leaving any portable copy unchanged and never downgrading a newer installed copy), verify the release's `sha256:` digest on the copy inside `Program Files\Lumos` after closing Lumos, keep a backup of the previous executable (`Lumos.exe.bak`), and restart Lumos automatically from a visible Windows PowerShell console.
 
 **Settings → Diagnostics → Device report → Export report** saves hardware details and model-level IDs. **Report a problem** includes the Windows build and up to 200 recent log lines. Both exports redact the current Windows user and computer names, local paths, labeled serial numbers, and device instance paths. Review the file for personal information before attaching it to a GitHub issue. Nothing is uploaded automatically.
 
-## Code plugins and privacy
+## Privacy and security
 
-**Code plugins are off by default.** Lumos runs as administrator, so a plugin DLL can run code with administrator privileges. Enable **Settings → Code plugins** only for files you trust, then restart Lumos. Plugin DLLs go directly in `drivers` or `effects` beside `Lumos.exe`. JSON effects work with plugins disabled.
+Lumos does not load external code plugins. All hardware drivers are built in; data-only custom JSON effects and `devices.user.json` remain supported. Any legacy DLL files left in `drivers\` or `effects\` beside the executable are ignored and left untouched (logged once at startup).
 
 Lumos keeps its diagnostic log locally at `%APPDATA%\Lumos\logs\prism.log` and sends no telemetry. Use **Settings → Open log** to inspect it.
 

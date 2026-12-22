@@ -468,10 +468,46 @@ namespace Prism
             return sb.ToString();
         }
 
+        // Checks whether applying this release would downgrade a newer installed copy.
+        internal static bool CanUpgradeTarget(ReleaseInfo info, string installedExe, out string problem)
+        {
+            problem = null;
+            if (info == null || !info.CanInstall)
+            {
+                problem = info == null ? "No update is available." : info.InstallProblem;
+                return false;
+            }
+            if (!string.IsNullOrEmpty(installedExe) && File.Exists(installedExe))
+            {
+                string installedVersion = SecureInstall.ReadProductVersion(installedExe);
+                if (!string.IsNullOrEmpty(installedVersion))
+                {
+                    try
+                    {
+                        if (Compare(info.Tag, installedVersion) < 0)
+                        {
+                            problem = "A newer version (" + installedVersion + ") is already installed in "
+                                + Path.GetDirectoryName(installedExe) + ". Lumos will not downgrade it.";
+                            return false;
+                        }
+                    }
+                    catch { }
+                }
+            }
+            return true;
+        }
+
         // Builds a single-line PowerShell script with zero double quotes and zero newlines.
         // Never writes a script file to disk and never uses -EncodedCommand.
+        // Always replaces and launches only $target (Program Files\Lumos\Lumos.exe in production).
         internal static string BuildInstallerScript(string targetExe, string stagedExe, string expectedSha256,
             string version, string releasePageUrl, int oldPid, string[] launchArgs)
+        {
+            return BuildInstallerScript(targetExe, stagedExe, expectedSha256, version, releasePageUrl, oldPid, launchArgs, true);
+        }
+
+        internal static string BuildInstallerScript(string targetExe, string stagedExe, string expectedSha256,
+            string version, string releasePageUrl, int oldPid, string[] launchArgs, bool verifyProtectedAcl)
         {
             if (string.IsNullOrEmpty(targetExe)) throw new ArgumentException("Missing target path.", "targetExe");
             if (string.IsNullOrEmpty(stagedExe)) throw new ArgumentException("Missing staged update path.", "stagedExe");
@@ -498,11 +534,33 @@ namespace Prism
             sb.Append("$version=").Append(PsQuote(version ?? "")).Append("; ");
             sb.Append("$url=").Append(PsQuote(safeUrl)).Append("; ");
             sb.Append("$oldPid=").Append(oldPid).Append("; ");
+            sb.Append("$verifyAcl=").Append(verifyProtectedAcl ? "$true" : "$false").Append("; ");
             sb.Append("$bak=$target+'.bak'; ");
             sb.Append("$tmp=$target+'.new'; ");
             sb.Append("$launchArgs=").Append(argsLiteral).Append("; ");
+            sb.Append("$hadInstalled=$false; ");
+            sb.Append("$targetSafe=$false; ");
+            sb.Append("$movedOld=$false; ");
             sb.Append("$replaced=$false; ");
             sb.Append("$failed=$false; ");
+            sb.Append("function Assert-NotLink($p){if((Test-Path -LiteralPath $p) -and (([System.IO.File]::GetAttributes($p) -band [System.IO.FileAttributes]::ReparsePoint) -ne 0)){throw ('Refusing linked path: '+$p)}}; ");
+            sb.Append("function Assert-ProtectedAcl($p,$requireProtected){");
+            sb.Append("$sec=Get-Acl -LiteralPath $p; ");
+            sb.Append("$own=$sec.GetOwner([System.Security.Principal.SecurityIdentifier]).Value; ");
+            sb.Append("if($own -ne 'S-1-5-32-544'){throw 'Install path owner is not Administrators.'}; ");
+            sb.Append("if($requireProtected -and -not $sec.AreAccessRulesProtected){throw 'Install path permission inheritance is not disabled.'}; ");
+            sb.Append("$rx=[int]([System.Security.AccessControl.FileSystemRights]::ReadAndExecute -bor [System.Security.AccessControl.FileSystemRights]::Synchronize); ");
+            sb.Append("$reqRx=[int][System.Security.AccessControl.FileSystemRights]::ReadAndExecute; ");
+            sb.Append("$full=[int][System.Security.AccessControl.FileSystemRights]::FullControl; ");
+            sb.Append("$hasSys=$false;$hasAdm=$false;$hasUsr=$false; ");
+            sb.Append("foreach($r in $sec.GetAccessRules($true,$true,[System.Security.Principal.SecurityIdentifier])){");
+            sb.Append("$sid=$r.IdentityReference.Value;$rt=[int]$r.FileSystemRights; ");
+            sb.Append("if($r.AccessControlType -eq [System.Security.AccessControl.AccessControlType]::Deny){if($sid -in @('S-1-5-18','S-1-5-32-544','S-1-5-32-545')){throw 'Unexpected deny rule on install path.'};continue}; ");
+            sb.Append("if($sid -eq 'S-1-5-18'){if(($rt -band $full) -eq $full){$hasSys=$true}}");
+            sb.Append("elseif($sid -eq 'S-1-5-32-544'){if(($rt -band $full) -eq $full){$hasAdm=$true}}");
+            sb.Append("elseif($sid -eq 'S-1-5-32-545'){if(($rt -band (-bnot $rx)) -ne 0){throw 'Users has unexpected write permissions on install path.'};if(($rt -band $reqRx) -eq $reqRx){$hasUsr=$true}}");
+            sb.Append("else{throw ('Unexpected allow rule on install path: '+$sid)}}; ");
+            sb.Append("if(-not ($hasSys -and $hasAdm -and $hasUsr)){throw 'Install path is missing required permissions.'}}; ");
             sb.Append("function Start-Lumos($path,$argList){");
             sb.Append("$wd=Split-Path -Parent $path; ");
             sb.Append("if($argList -and $argList.Count -gt 0){return Start-Process -FilePath $path -ArgumentList $argList -WorkingDirectory $wd -PassThru}");
@@ -513,22 +571,27 @@ namespace Prism
             sb.Append("Write-Host 'Waiting for Lumos to close...'; ");
             sb.Append("$old=Get-Process -Id $oldPid -ErrorAction SilentlyContinue; ");
             sb.Append("if($null -ne $old){if(-not $old.WaitForExit(30000)){throw 'Timed out waiting for Lumos to close.'}}; ");
-            sb.Append("Write-Host 'Verifying download integrity (SHA-256)...'; ");
-            sb.Append("if(-not (Test-Path -LiteralPath $staged -PathType Leaf)){throw 'Downloaded update file is missing.'}; ");
-            sb.Append("$actual=(Get-FileHash -LiteralPath $staged -Algorithm SHA256).Hash.ToLowerInvariant(); ");
-            sb.Append("if($actual -ne $expected){throw 'Downloaded file failed SHA-256 verification.'}; ");
-            sb.Append("Write-Host 'Checking destination folder and replacing Lumos.exe...'; ");
+            sb.Append("Write-Host 'Checking protected install folder...'; ");
             sb.Append("$dir=Split-Path -Parent $target; ");
             sb.Append("if(-not (Test-Path -LiteralPath $dir -PathType Container)){throw 'Install folder does not exist.'}; ");
+            sb.Append("$hadInstalled=(Test-Path -LiteralPath $target -PathType Leaf); ");
+            sb.Append("Assert-NotLink $dir; Assert-NotLink $target; Assert-NotLink $tmp; Assert-NotLink $bak; ");
+            sb.Append("if($verifyAcl){Assert-ProtectedAcl $dir $true}; ");
+            sb.Append("if($hadInstalled -and $verifyAcl){Assert-ProtectedAcl $target $false}; ");
+            sb.Append("$targetSafe=$true; ");
+            sb.Append("if(-not (Test-Path -LiteralPath $staged -PathType Leaf)){throw 'Downloaded update file is missing.'}; ");
+            sb.Append("Assert-NotLink $staged; ");
+            sb.Append("Write-Host 'Copying update into protected folder...'; ");
             sb.Append("if(Test-Path -LiteralPath $tmp){Remove-Item -LiteralPath $tmp -Force}; ");
             sb.Append("Copy-Item -LiteralPath $staged -Destination $tmp -Force; ");
+            sb.Append("Assert-NotLink $tmp; ");
+            sb.Append("Write-Host 'Verifying download integrity (SHA-256)...'; ");
             sb.Append("$tmpHash=(Get-FileHash -LiteralPath $tmp -Algorithm SHA256).Hash.ToLowerInvariant(); ");
             sb.Append("if($tmpHash -ne $expected){throw 'Copied update file failed SHA-256 verification.'}; ");
             sb.Append("Write-Host 'Backing up previous version...'; ");
             sb.Append("if(Test-Path -LiteralPath $bak){Remove-Item -LiteralPath $bak -Force}; ");
-            sb.Append("$movedOld=$false; ");
-            sb.Append("for($i=0;$i -lt 10;$i++){try{if(Test-Path -LiteralPath $target){Move-Item -LiteralPath $target -Destination $bak -Force; $movedOld=$true}; break}catch{if($i -eq 9){throw}; Start-Sleep -Milliseconds 500}}; ");
-            sb.Append("try{Move-Item -LiteralPath $tmp -Destination $target -Force; $replaced=$true}catch{if($movedOld -and (Test-Path -LiteralPath $bak) -and -not (Test-Path -LiteralPath $target)){Move-Item -LiteralPath $bak -Destination $target -Force}; throw}; ");
+            sb.Append("for($i=0;$i -lt 10;$i++){try{if($hadInstalled -and (Test-Path -LiteralPath $target)){Move-Item -LiteralPath $target -Destination $bak -Force; $movedOld=$true}; break}catch{if($i -eq 9){throw}; Start-Sleep -Milliseconds 500}}; ");
+            sb.Append("try{Move-Item -LiteralPath $tmp -Destination $target -Force; $replaced=$true}catch{if($movedOld -and (Test-Path -LiteralPath $bak) -and -not (Test-Path -LiteralPath $target)){Move-Item -LiteralPath $bak -Destination $target -Force; $movedOld=$false}; throw}; ");
             sb.Append("Write-Host 'Starting updated Lumos...'; ");
             sb.Append("$newProc=Start-Lumos $target $launchArgs; ");
             sb.Append("if(-not (Confirm-Started $newProc)){throw 'The new Lumos exited immediately after starting.'}; ");
@@ -538,14 +601,16 @@ namespace Prism
             sb.Append("$failed=$true; ");
             sb.Append("Write-Host ''; ");
             sb.Append("Write-Host ('Update failed: '+$_.Exception.Message); ");
-            sb.Append("if($replaced -and (Test-Path -LiteralPath $bak)){");
+            sb.Append("if(($replaced -or $movedOld) -and (Test-Path -LiteralPath $bak)){");
             sb.Append("Write-Host 'Restoring previous version...'; ");
             sb.Append("try{if(Test-Path -LiteralPath $target){Remove-Item -LiteralPath $target -Force}; Move-Item -LiteralPath $bak -Destination $target -Force; Write-Host 'Previous version restored.'}");
             sb.Append("catch{Write-Host ('Could not restore backup automatically: '+$_.Exception.Message)}}; ");
-            sb.Append("if(Test-Path -LiteralPath $target){");
+            sb.Append("if($hadInstalled -and $targetSafe -and (Test-Path -LiteralPath $target)){");
             sb.Append("Write-Host 'Restarting previous Lumos...'; ");
             sb.Append("try{$null=Start-Lumos $target $launchArgs}");
-            sb.Append("catch{Write-Host ('Could not restart Lumos: '+$_.Exception.Message)}}; ");
+            sb.Append("catch{Write-Host ('Could not restart Lumos: '+$_.Exception.Message)}}");
+            sb.Append("elseif($hadInstalled){Write-Host 'Existing installed copy did not pass security checks and was not started. Please reinstall Lumos manually.'}");
+            sb.Append("else{Write-Host 'No previous installed copy was found. Please start Lumos manually.'}; ");
             sb.Append("Write-Host ''; ");
             sb.Append("Write-Host ('Releases page: '+$url); ");
             sb.Append("Write-Host 'Press Enter to close this window.'; ");
@@ -565,14 +630,29 @@ namespace Prism
             return "-NoProfile -Command " + WinArgQuote(script);
         }
 
-        public static ProcessStartInfo BuildInstallerStartInfo(string targetExe, string stagedExe, ReleaseInfo info,
+        // Always targets <ProgramFiles>\Lumos\Lumos.exe, never the running portable path.
+        public static ProcessStartInfo BuildInstallerStartInfo(string stagedExe, ReleaseInfo info,
             int oldPid, string[] launchArgs)
         {
             if (LumosData.IsTest)
                 throw new InvalidOperationException("Self-update is disabled in test builds.");
-            if (info == null || !info.CanInstall)
-                throw new InvalidOperationException("This release cannot be installed automatically.");
-            string script = BuildInstallerScript(targetExe, stagedExe, info.Sha256, info.Tag, info.PageUrl, oldPid, launchArgs);
+            string problem;
+            if (!CanUpgradeTarget(info, SecureInstall.InstalledExePath, out problem))
+                throw new InvalidOperationException(problem);
+
+            string protectedDir = SecureInstall.InstalledDir;
+            string protectedExe = SecureInstall.InstalledExePath;
+            if (!Directory.Exists(protectedDir)) Directory.CreateDirectory(protectedDir);
+            SecureInstall.ApplyAndVerifyAcl(protectedDir, true);
+            if (File.Exists(protectedExe))
+            {
+                if (SecureInstall.HasReparsePoint(protectedExe))
+                    throw new IOException("Refusing to overwrite a linked executable: " + protectedExe);
+                // Repair owner/DACL on an existing installed copy (e.g. inherited perms after a previous update).
+                SecureInstall.ApplyAndVerifyAcl(protectedExe, false);
+            }
+
+            string script = BuildInstallerScript(protectedExe, stagedExe, info.Sha256, info.Tag, info.PageUrl, oldPid, launchArgs, true);
             var psi = new ProcessStartInfo(PowerShellPath(), BuildInstallerArguments(script))
             {
                 UseShellExecute = false,
@@ -583,9 +663,9 @@ namespace Prism
             return psi;
         }
 
-        public static void LaunchInstaller(string targetExe, string stagedExe, ReleaseInfo info, int oldPid, string[] launchArgs)
+        public static void LaunchInstaller(string stagedExe, ReleaseInfo info, int oldPid, string[] launchArgs)
         {
-            var psi = BuildInstallerStartInfo(targetExe, stagedExe, info, oldPid, launchArgs);
+            var psi = BuildInstallerStartInfo(stagedExe, info, oldPid, launchArgs);
             using (Process.Start(psi)) { }
         }
 

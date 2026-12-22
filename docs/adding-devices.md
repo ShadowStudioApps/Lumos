@@ -53,37 +53,11 @@ This `devices.user.json` example overrides the existing Lian Li screen entry. It
 4. Test a static color and **Off** first. Check each expected zone, brightness, and any effects the driver supports. Try sleep and wake and tray exit when practical. Stop if an unexpected device responds. Another RGB app may contend for the device. The L-Connect takeover menu can interrupt fan or pump control.
 5. Export a fresh device report and use the experimental-result form. Record the behaviors you actually tested. Exit the test app when finished.
 
-## Write a driver plugin
+## Add a built-in driver
 
-Use a plugin when the hardware needs a different protocol. Read the [driver interfaces](../src/Core/Drivers.cs) and [plugin loader](../src/Ui/CodePlugins.cs).
+External code plugins are no longer supported. When hardware needs a new protocol, add it directly as a built-in driver via a pull request. Read the [driver interfaces](../src/Core/Drivers.cs) and [built-in drivers](../src/Hardware/BuiltInDrivers.cs).
 
-1. Target **.NET Framework 4.8** and reference the assembly built by Lumos. Its managed assembly name and namespace are both `Prism`.
-2. Export a public, non-abstract class that implements `IDriver` and has a public parameterless constructor. Give it a unique `Id`. Keep hardware access out of the constructor. `Detect` receives the matching `DeviceEntry` and a `DetectContext`. Validate the match, parameters, and device protocol before creating and returning an `IDevice`.
-3. Implement `Set`, `SetColor`, `Off`, `MaxFps`, and `Dispose` on the device. Use a stable `Key` for settings. Keep serial numbers and instance paths out of `Name`, `Detail`, and diagnostics. Limit the write rate, release handles on `Dispose`, and handle unplug and I/O failures. Implement `ILedDevice` if you expose addressable strips.
-4. Place the DLL directly in the `drivers` directory beside the Lumos executable. Add an experimental database entry whose `driver` equals your plugin's `Id`. In the regular app profile, enable **Settings → Code plugins**, then restart Lumos. Plugins load at startup and run with Lumos's administrator privileges. Enable only DLLs you trust.
-
-This example registers a driver without opening a device. Save it as `ExampleDriver.cs`.
-
-~~~csharp
-using System.Collections.Generic;
-using Prism;
-
-public sealed class ExampleDriver : IDriver
-{
-    public string Id { get { return "example-driver"; } }
-    public string Description { get { return "Registration example"; } }
-    public bool NeedsAdministrator { get { return false; } }
-
-    public IEnumerable<IDevice> Detect(DeviceEntry entry, DetectContext context)
-    {
-        yield break;
-    }
-}
-~~~
-
-Build the DLL from the repository root after running `.\build.cmd` with Lumos closed. Use the regular app profile to verify registration. It retains the code-plugin opt-in when you restart, while each test app launch starts a fresh profile.
-
-~~~powershell
-New-Item -ItemType Directory -Force .\bin\drivers | Out-Null
-& "$env:WINDIR\Microsoft.NET\Framework64\v4.0.30319\csc.exe" /nologo /langversion:5 /target:library /r:bin\obj\Prism.exe /out:bin\drivers\ExampleDriver.dll ExampleDriver.cs
-~~~
+1. Implement `IDriver` with a unique `Id` and keep hardware access out of the constructor. `Detect` receives the matching `DeviceEntry` and a `DetectContext`; validate the match, parameters, and device protocol before creating and returning an `IDevice`.
+2. Implement `Set`, `SetColor`, `Off`, `MaxFps`, and `Dispose` on the device. Use a stable `Key` for settings, keep serial numbers and instance paths out of `Name`, `Detail`, and diagnostics, limit the write rate, release handles on `Dispose`, and handle unplug and I/O failures. Implement `ILedDevice` if you expose addressable strips.
+3. Register the driver in `DriverRegistry.Load` in [src/Core/Drivers.cs](../src/Core/Drivers.cs) and add an `experimental` entry in [devices.json](../devices.json) referencing its `Id`.
+4. Add unit tests under `tools/tests/` using fake transports and verify `.\build.cmd test` and `.\build.cmd testapp` pass before opening the pull request.

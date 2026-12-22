@@ -18,7 +18,6 @@ namespace Prism
         public int Brightness = 100; // percent
         public int Speed = 5;        // 0 fast .. 9 slow
         public bool Off;
-        public bool AllowCodePlugins;
         public bool OpenRgbEnabled;
         public int OpenRgbPort = OpenRgbSdk.DefaultPort;
         public readonly System.Collections.Generic.HashSet<string> OpenRgbApprovals =
@@ -133,7 +132,7 @@ namespace Prism
                                 && ticks <= DateTime.MaxValue.Ticks) s.LastUpdateCheckUtcTicks = ticks;
                             break;
                         case "plugins":
-                            s.AllowCodePlugins = v == "1";
+                            // External code plugins were removed; ignore legacy values without error.
                             break;
                         case "openRgb": s.OpenRgbEnabled = v == "1"; break;
                         case "openRgbPort":
@@ -217,7 +216,6 @@ namespace Prism
                 "autoUpdateChecks=" + (AutoUpdates ? "1" : "0"),
                 "skippedUpdateTag=" + (SkippedUpdateTag ?? ""),
                 "lastUpdateCheckUtc=" + LastUpdateCheckUtcTicks.ToString(CultureInfo.InvariantCulture),
-                "plugins=" + (AllowCodePlugins ? "1" : "0"),
                 "openRgb=" + (OpenRgbEnabled ? "1" : "0"),
                 "openRgbPort=" + OpenRgbPort,
                 "openRgbApprovals=" + string.Join(",", OpenRgbApprovals.OrderBy(hash => hash, StringComparer.Ordinal)),
@@ -274,8 +272,13 @@ namespace Prism
             if (LumosData.IsTest) autostart.Enabled = false;
             else
             {
-                MigrateAutostart();
-                UpdateAutostartSwitch(IsAutostart());
+                try
+                {
+                    string existingXml;
+                    bool exists = SecureInstall.TaskExists(SecureInstall.TaskName, out existingXml);
+                    UpdateAutostartSwitch(exists && SecureInstall.IsTaskActionValid(existingXml, SecureInstall.InstalledExePath));
+                }
+                catch { UpdateAutostartSwitch(false); }
             }
 
             brightness.ValueChanged += delegate { if (loading) return; DisplaySettings.Brightness = brightness.Value; Changed(); };
@@ -350,6 +353,7 @@ namespace Prism
             ScheduleLightingReapply(20000, "startup");
             ScheduleLightingReapply(60000, "startup");
             StartUpdateSchedule();
+            ScheduleStartupAutostartCheck();
         }
 
         protected override void OnFormClosing(FormClosingEventArgs e)
@@ -401,20 +405,22 @@ namespace Prism
         // Starts a second copy that waits for this one to exit, then closes this one cleanly
         // (lighting threads are stopped and devices released before the new copy takes over).
         // A copy started while the window is hidden or minimized stays in the tray.
-        void RestartApp()
+        void RestartApp(string targetExe = null, bool? keepHidden = null)
         {
+            string exe = targetExe ?? Application.ExecutablePath;
+            bool hidden = keepHidden.HasValue ? keepHidden.Value : (!Visible || WindowState == FormWindowState.Minimized);
             try
             {
                 var args = new System.Text.StringBuilder("--restart " + System.Diagnostics.Process.GetCurrentProcess().Id);
-                if (!Visible || WindowState == FormWindowState.Minimized) args.Append(" --hidden");
+                if (hidden) args.Append(" --hidden");
                 if (Array.IndexOf(Environment.GetCommandLineArgs(), "--test-profile") >= 0) args.Append(" --test-profile");
                 foreach (string arg in Environment.GetCommandLineArgs())
                     if (arg.StartsWith(LampArraySelection.TestSwitch, StringComparison.OrdinalIgnoreCase))
                         args.Append(" ").Append(arg);
-                var psi = new System.Diagnostics.ProcessStartInfo(Application.ExecutablePath, args.ToString())
+                var psi = new System.Diagnostics.ProcessStartInfo(exe, args.ToString())
                 {
                     UseShellExecute = false,
-                    WorkingDirectory = AppDomain.CurrentDomain.BaseDirectory
+                    WorkingDirectory = Path.GetDirectoryName(exe)
                 };
                 System.Diagnostics.Process.Start(psi);
             }
@@ -423,7 +429,7 @@ namespace Prism
                 Log.Error("Could not restart Lumos", ex);
                 return;
             }
-            Log.Info("Restarting Lumos");
+            Log.Info("Restarting Lumos at " + exe);
             exiting = true;
             Close();
         }
@@ -544,44 +550,53 @@ namespace Prism
         }
         // Autostart uses a logon task with highest privileges: Lumos runs as administrator
         // (needed for the RAM), and a plain Run key cannot start an elevated program.
-        const string TaskName = "Lumos";
-        const string LegacyTaskName = "Prism";
-
-        static int Schtasks(string args)
+        // The task may only point at <ProgramFiles>\Lumos\Lumos.exe.
+        static string BuildInstallNotice(SecureInstallResult result)
         {
-            var psi = new System.Diagnostics.ProcessStartInfo("schtasks.exe", args)
-            {
-                CreateNoWindow = true, UseShellExecute = false,
-                RedirectStandardOutput = true, RedirectStandardError = true,
-            };
-            using (var p = System.Diagnostics.Process.Start(psi))
-            {
-                p.StandardOutput.ReadToEnd();
-                p.StandardError.ReadToEnd();
-                p.WaitForExit(15000);
-                return p.HasExited ? p.ExitCode : -1;
-            }
-        }
-
-        static bool IsAutostart()
-        {
-            return Schtasks("/Query /TN " + TaskName) == 0;
-        }
-
-        static int RegisterAutostart()
-        {
-            string user = Environment.UserDomainName + "\\" + Environment.UserName;
-            string run = "\\\"" + Application.ExecutablePath + "\\\" --hidden";
-            return Schtasks("/Create /F /TN " + TaskName + " /SC ONLOGON /DELAY 0000:10 /RL HIGHEST /IT /RU \"" + user + "\" /TR \"" + run + "\"");
+            var sb = new System.Text.StringBuilder();
+            sb.Append("Lumos was installed to ").Append(result.InstalledDir).Append(".");
+            if (result.MigratedEffects > 0)
+                sb.Append(" ").Append(result.MigratedEffects)
+                    .Append(result.MigratedEffects == 1 ? " custom effect was copied to your user data folder." : " custom effects were copied to your user data folder.");
+            return sb.ToString();
         }
 
         void SetAutostart(bool on)
         {
+            if (LumosData.IsTest) return;
             try
             {
-                int code = on ? RegisterAutostart() : Schtasks("/Delete /F /TN " + TaskName);
-                if (code != 0) { LumosLayout.SetBanner(settingsStatus, "Autostart error: schtasks exit code " + code); Log.Error("Autostart: schtasks exit code " + code); }
-                else { UpdateAutostartSwitch(on); LumosLayout.SetBanner(settingsStatus, ""); Log.Info("Autostart " + (on ? "on" : "off")); }
+                if (!on)
+                {
+                    int code = SecureInstall.DeleteTask(SecureInstall.TaskName);
+                    if (code != 0)
+                    {
+                        LumosLayout.SetBanner(settingsStatus, "Autostart error: schtasks exit code " + code);
+                        Log.Error("Autostart: schtasks exit code " + code);
+                    }
+                    else
+                    {
+                        UpdateAutostartSwitch(false);
+                        LumosLayout.SetBanner(settingsStatus, "");
+                        Log.Info("Autostart off (installed files kept)");
+                    }
+                    return;
+                }
+
+                var result = SecureInstall.InstallAndRegister(Application.ExecutablePath);
+                UpdateAutostartSwitch(true);
+                string notice = BuildInstallNotice(result);
+                LumosLayout.SetBanner(settingsStatus, "");
+                Log.Info("Autostart on (" + result.InstalledExe + ")");
+                foreach (string w in result.Warnings) Log.Warn("Autostart: " + w);
+
+                if (result.ShouldHandoff)
+                {
+                    if (result.MigratedEffects > 0)
+                        MessageBox.Show(this, notice + "\n\nLumos will now restart from the installed location.", "Lumos",
+                            MessageBoxButtons.OK, MessageBoxIcon.Information);
+                    RestartApp(result.InstalledExe, false);
+                }
             }
             catch (Exception ex)
             {
@@ -590,39 +605,142 @@ namespace Prism
             }
         }
 
-        // Leave the legacy startup entry in place until the new logon task is registered.
-        void MigrateAutostart()
+        // Wait at least 6 s in the running message loop before checking/migrating/handing off:
+        // the 0.1.6 updater checks that the new process stays alive for 1.5 s and rolls back otherwise.
+        void ScheduleStartupAutostartCheck()
+        {
+            if (LumosData.IsTest) return;
+            var timer = new System.Windows.Forms.Timer { Interval = 6000 };
+            timer.Tick += delegate
+            {
+                timer.Stop();
+                timer.Dispose();
+                if (IsDisposed || Disposing || exiting || lighting.PoweringDown) return;
+                RunStartupAutostartCheck();
+            };
+            timer.Start();
+        }
+
+        void RunStartupAutostartCheck()
         {
             try
             {
-                bool legacyTask = Schtasks("/Query /TN " + LegacyTaskName) == 0;
-                using (var k = Registry.CurrentUser.OpenSubKey(RunKey, true))
-                {
-                    bool legacyRun = k != null && k.GetValue(LegacyTaskName) != null;
-                    if (!legacyTask && !legacyRun) return;
+                string currentExe = Application.ExecutablePath;
+                bool isInstalledRun = SecureInstall.IsInstalledPath(currentExe, SecureInstall.InstalledExePath);
+                if (isInstalledRun)
+                    SecureInstall.EnsureStartMenuShortcut(SecureInstall.InstalledExePath);
 
-                    int result = RegisterAutostart();
-                    if (result != 0)
+                string taskXml;
+                bool hasLumosTask = SecureInstall.TaskExists(SecureInstall.TaskName, out taskXml);
+                bool lumosTaskValid = hasLumosTask && SecureInstall.IsTaskActionValid(taskXml, SecureInstall.InstalledExePath);
+                string legacyXml;
+                bool legacyTask = SecureInstall.TaskExists(SecureInstall.LegacyTaskName, out legacyXml);
+                bool prismTaskUnsafe = legacyTask && !SecureInstall.IsTaskActionValid(legacyXml, SecureInstall.InstalledExePath);
+                bool legacyRun = false;
+                using (var k = Registry.CurrentUser.OpenSubKey(RunKey, false))
+                    legacyRun = k != null && k.GetValue(SecureInstall.LegacyTaskName) != null;
+
+                // Unsafe existing "Lumos" task (pointing outside Program Files) or legacy Prism entries.
+                if ((hasLumosTask && !lumosTaskValid) || legacyTask || legacyRun)
+                {
+                    try
                     {
-                        ReportAutostartMigrationError("Could not create the Lumos logon task (exit code " + result + "). The legacy startup entry was kept.");
+                        var result = SecureInstall.InstallAndRegister(currentExe);
+                        UpdateAutostartSwitch(true);
+                        Log.Info("Secured autostart task at " + result.InstalledExe);
+                        foreach (string w in result.Warnings) Log.Warn("Autostart: " + w);
+                        RemoveLegacyAutostartEntries(legacyTask, legacyRun);
+                        if (result.MigratedEffects > 0)
+                            ReportAutostartMigrationError(BuildInstallNotice(result));
+                        if (result.ShouldHandoff)
+                            RestartApp(result.InstalledExe, startHidden);
                         return;
                     }
-                    Log.Info("Created Lumos logon task during autostart migration.");
-
-                    if (legacyTask)
+                    catch (Exception ex)
                     {
-                        result = Schtasks("/Delete /F /TN " + LegacyTaskName);
-                        if (result != 0) ReportAutostartMigrationError("Lumos starts with Windows, but the Prism task could not be removed (exit code " + result + ").");
-                        else Log.Info("Removed legacy Prism logon task.");
+                        int? lumosDeleteCode = null;
+                        bool lumosUnsafe = hasLumosTask && !lumosTaskValid;
+                        if (lumosUnsafe)
+                        {
+                            try { lumosDeleteCode = SecureInstall.DeleteTask(SecureInstall.TaskName); } catch { }
+                            if (lumosDeleteCode == 0) UpdateAutostartSwitch(false);
+                        }
+                        int? prismDeleteCode = null;
+                        if (prismTaskUnsafe)
+                        {
+                            try { prismDeleteCode = SecureInstall.DeleteTask(SecureInstall.LegacyTaskName); } catch { }
+                        }
+                        string msg = SecureInstall.BuildMigrationFailureMessage(
+                            lumosUnsafe, lumosDeleteCode, prismTaskUnsafe, prismDeleteCode, ex.Message);
+                        ReportAutostartMigrationError(msg);
+                        LumosLayout.SetBanner(status, msg);
+                        return;
                     }
-                    if (legacyRun)
+                }
+
+                // Task already points to Program Files: verify/repair folder & exe ACL before trusting or handing off.
+                if (lumosTaskValid)
+                {
+                    string aclProblem;
+                    if (!SecureInstall.EnsureProtectedInstall(SecureInstall.InstalledExePath, out aclProblem))
                     {
-                        k.DeleteValue(LegacyTaskName, false);
-                        Log.Info("Removed legacy Prism Run entry.");
+                        int? lumosDeleteCode = null;
+                        try { lumosDeleteCode = SecureInstall.DeleteTask(SecureInstall.TaskName); } catch { }
+                        if (lumosDeleteCode == 0) UpdateAutostartSwitch(false);
+                        string msg = SecureInstall.BuildMigrationFailureMessage(
+                            true, lumosDeleteCode, false, null, aclProblem);
+                        ReportAutostartMigrationError(msg);
+                        LumosLayout.SetBanner(status, msg);
+                        return;
+                    }
+                }
+
+                // Task already points to Program Files and ACL verified, but we are running from another folder.
+                if (lumosTaskValid && !isInstalledRun)
+                {
+                    bool installedExists = File.Exists(SecureInstall.InstalledExePath);
+                    string currentHash = SecureInstall.ComputeSha256(currentExe);
+                    string installedHash = installedExists ? SecureInstall.ComputeSha256(SecureInstall.InstalledExePath) : null;
+                    string installedVersion = installedExists ? SecureInstall.ReadProductVersion(SecureInstall.InstalledExePath) : null;
+                    var action = SecureInstall.DecideInstalledAction(
+                        currentExe, SecureInstall.InstalledExePath,
+                        AppVersion.Display, currentHash,
+                        installedExists, installedVersion, installedHash);
+
+                    if (action == InstalledAction.RefreshAndHandoff)
+                    {
+                        var result = SecureInstall.RefreshInstalled(currentExe);
+                        Log.Info("Refreshed installed Lumos at " + result.InstalledExe);
+                        foreach (string w in result.Warnings) Log.Warn("Autostart: " + w);
+                        if (SecureInstall.ShouldAllowHandoff(true, action))
+                            RestartApp(SecureInstall.InstalledExePath, startHidden);
+                    }
+                    else if (SecureInstall.ShouldAllowHandoff(true, action))
+                    {
+                        Log.Info("Handing off to installed Lumos at " + SecureInstall.InstalledExePath);
+                        RestartApp(SecureInstall.InstalledExePath, startHidden);
                     }
                 }
             }
-            catch (Exception ex) { ReportAutostartMigrationError("Autostart migration failed: " + ex.Message); }
+            catch (Exception ex) { ReportAutostartMigrationError("Autostart check failed: " + ex.Message); }
+        }
+
+        void RemoveLegacyAutostartEntries(bool legacyTask, bool legacyRun)
+        {
+            if (legacyTask)
+            {
+                int code = SecureInstall.DeleteTask(SecureInstall.LegacyTaskName);
+                if (code != 0) ReportAutostartMigrationError("Lumos starts with Windows, but the Prism task could not be removed (exit code " + code + ").");
+                else Log.Info("Removed legacy Prism logon task.");
+            }
+            if (legacyRun)
+            {
+                using (var k = Registry.CurrentUser.OpenSubKey(RunKey, true))
+                {
+                    if (k != null) k.DeleteValue(SecureInstall.LegacyTaskName, false);
+                }
+                Log.Info("Removed legacy Prism Run entry.");
+            }
         }
 
         void ReportAutostartMigrationError(string message)
@@ -723,7 +841,7 @@ namespace Prism
                 Application.SetCompatibleTextRenderingDefault(false);
                 bool hidden = Array.IndexOf(args, "--hidden") >= 0;
                 var settings = Settings.Load();
-                using (var lighting = new LightingService(settings.AllowCodePlugins, lampArrayTestTarget))
+                using (var lighting = new LightingService(lampArrayTestTarget))
                     Application.Run(new MainForm(settings, lighting, hidden));
                 Log.Info("Lumos closed");
             }

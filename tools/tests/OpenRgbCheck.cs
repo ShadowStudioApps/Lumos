@@ -370,7 +370,7 @@ namespace Prism
                 settings.OpenRgbEnabled = true;
                 settings.OpenRgbPort = server.Port;
                 settings.SoftwareEffect = "";
-                using (var lighting = new LightingService(false))
+                using (var lighting = new LightingService())
                 {
                     lighting.Plugins.Drivers.Clear();
                     lighting.Apply(settings);
@@ -392,7 +392,7 @@ namespace Prism
                         "OpenRGB keeps the saved approval on Lumos redetect");
                 }
                 settings = Settings.Load().LightingSnapshot();
-                using (var lighting = new LightingService(false))
+                using (var lighting = new LightingService())
                 {
                     lighting.Plugins.Drivers.Clear();
                     var native = new NativeDriver();
