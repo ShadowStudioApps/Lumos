@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
+using System.Text;
 using System.Web.Script.Serialization;
 
 namespace Prism
@@ -76,18 +77,39 @@ namespace Prism
         {
             var byId = new Dictionary<string, DeviceEntry>(StringComparer.OrdinalIgnoreCase);
             var order = new List<string>();
-            // The copy beside Lumos.exe wins; otherwise the one built into the exe is used.
-            string shipped = Embedded.PathFor("devices.json");
-            foreach (string file in new[] { shipped, UserFile })
+            // The copy beside Lumos.exe wins; otherwise use the built-in copy from memory.
+            string shippedPath = ShippedFile;
+            string shippedJson = null;
+            string shippedSource = shippedPath;
+            try
             {
-                if (file == null || !File.Exists(file))
+                shippedJson = UserFiles.Run(delegate
                 {
-                    if (file == shipped) problems.Add("devices.json not found next to Lumos.exe and not built in");
-                    continue;
+                    return File.Exists(shippedPath) ? File.ReadAllText(shippedPath) : null;
+                });
+            }
+            catch (Exception ex)
+            {
+                problems.Add("devices.json: " + ex.Message);
+            }
+            if (shippedJson == null)
+            {
+                byte[] embedded = Embedded.Read("devices.json");
+                if (embedded != null)
+                {
+                    shippedJson = Encoding.UTF8.GetString(embedded);
+                    shippedSource = "embedded:devices.json";
                 }
+                else
+                {
+                    problems.Add("devices.json not found next to Lumos.exe and not built in");
+                }
+            }
+            if (shippedJson != null)
+            {
                 try
                 {
-                    foreach (var e in Parse(File.ReadAllText(file), file, problems))
+                    foreach (var e in Parse(shippedJson, shippedSource, problems))
                     {
                         if (!byId.ContainsKey(e.Id)) order.Add(e.Id);
                         byId[e.Id] = e;
@@ -95,9 +117,39 @@ namespace Prism
                 }
                 catch (Exception ex)
                 {
-                    problems.Add(Path.GetFileName(file) + ": " + ex.Message);
+                    problems.Add("devices.json: " + ex.Message);
                 }
             }
+
+            // Read user overrides under the de-elevated user token.
+            string userJson = null;
+            try
+            {
+                userJson = UserFiles.Run(delegate
+                {
+                    return File.Exists(UserFile) ? File.ReadAllText(UserFile) : null;
+                });
+            }
+            catch (Exception ex)
+            {
+                problems.Add(Path.GetFileName(UserFile) + ": " + ex.Message);
+            }
+            if (userJson != null)
+            {
+                try
+                {
+                    foreach (var e in Parse(userJson, UserFile, problems))
+                    {
+                        if (!byId.ContainsKey(e.Id)) order.Add(e.Id);
+                        byId[e.Id] = e;
+                    }
+                }
+                catch (Exception ex)
+                {
+                    problems.Add(Path.GetFileName(UserFile) + ": " + ex.Message);
+                }
+            }
+
             var list = new List<DeviceEntry>();
             foreach (string id in order) list.Add(byId[id]);
             return list;

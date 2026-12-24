@@ -38,17 +38,20 @@ namespace Prism
             foreach (var e in effects) ids.Add(e.Id);
             foreach (string dir in new[] { Folder, Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "effects") })
             {
-                if (!Directory.Exists(dir)) continue;
                 string[] files;
-                try { files = Directory.GetFiles(dir, "*.json"); }
+                try
+                {
+                    files = UserFiles.Run(delegate { return Directory.Exists(dir) ? Directory.GetFiles(dir, "*.json") : null; });
+                }
                 catch (Exception ex) { Log.Problem(dir, ex.Message); continue; }
+                if (files == null) continue;
                 Array.Sort(files, StringComparer.OrdinalIgnoreCase);
                 foreach (string path in files)
                 {
                     if (!string.Equals(Path.GetExtension(path), ".json", StringComparison.OrdinalIgnoreCase)) continue;
                     try
                     {
-                        CustomEffect effect = Read(path, ids);
+                        CustomEffect effect = UserFiles.Run(delegate { return Read(path, ids); });
                         ids.Add(effect.Id);
                         effects.Add(effect);
                     }
@@ -151,7 +154,6 @@ namespace Prism
         static void ApplyLibraryOverrides(List<IEffect> effects)
         {
             string dir = OverridesFolder;
-            if (!Directory.Exists(dir)) return;
             var libraryIndex = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
             for (int i = 0; i < effects.Count; i++)
             {
@@ -159,8 +161,12 @@ namespace Prism
                 if (lib != null && lib.IsLibrary) libraryIndex[lib.Id] = i;
             }
             string[] files;
-            try { files = Directory.GetFiles(dir, "*.json"); }
+            try
+            {
+                files = UserFiles.Run(delegate { return Directory.Exists(dir) ? Directory.GetFiles(dir, "*.json") : null; });
+            }
             catch (Exception ex) { Log.Problem(dir, ex.Message); return; }
+            if (files == null) return;
             Array.Sort(files, StringComparer.OrdinalIgnoreCase);
             foreach (string path in files)
             {
@@ -172,7 +178,7 @@ namespace Prism
                     if (!libraryIndex.TryGetValue(id, out index))
                         throw new InvalidDataException("Unknown Library effect ID.");
                     var lib = (CustomEffect)effects[index];
-                    effects[index] = ReadOverride(path, lib);
+                    effects[index] = UserFiles.Run(delegate { return ReadOverride(path, lib); });
                 }
                 catch (Exception ex)
                 {
@@ -220,13 +226,13 @@ namespace Prism
                 colors = Array.ConvertAll(effect.Stops, Hex),
                 usesPickedColor = effect.UsesPickedColor
             });
-            WriteJson(json, path, File.Exists(path));
+            UserFiles.Run(delegate { WriteJson(json, path, File.Exists(path)); });
         }
 
         public static void ResetLibraryOverride(string id)
         {
             string path = OverridePath(id);
-            if (File.Exists(path)) File.Delete(path);
+            UserFiles.Run(delegate { if (File.Exists(path)) File.Delete(path); });
         }
 
         public static string Hex(Color color) { return "#" + (color.ToArgb() & 0xffffff).ToString("X6"); }
@@ -239,7 +245,7 @@ namespace Prism
                 return;
             }
             string path = effect.FilePath ?? Path.Combine(Folder, effect.Id + ".json");
-            Write(effect, path, effect.FilePath != null);
+            UserFiles.Run(delegate { Write(effect, path, effect.FilePath != null); });
         }
 
         public static void Export(CustomEffect effect, string path)

@@ -102,6 +102,8 @@ The **About** page shows the version and build date. Automatic update checks are
 
 Lumos does not load external code plugins. All hardware drivers are built in; data-only custom JSON effects and `devices.user.json` remain supported. Any legacy DLL files left in `drivers\` or `effects\` beside the executable are ignored and left untouched (logged once at startup).
 
+Native libraries load only from `System32` and the verified `Program Files\PawnIO` folder. Running from the protected `Program Files\Lumos` install is the safe way to use Lumos: anyone who can write to a portable folder can replace the executable itself or plant files that load before `Main`. While elevated, Lumos accesses user-writable folders (`%APPDATA%` and `%TEMP%`) under a de-elevated copy of its own token, reads built-in `devices.json` and `SmbusPIIX4.bin` from memory (never writing them to `%APPDATA%`), and leaves old `Prism` logs in `%APPDATA%\Prism\logs` during migration.
+
 Lumos keeps its diagnostic log locally at `%APPDATA%\Lumos\logs\prism.log` and sends no telemetry. Use **Settings → Open log** to inspect it.
 
 Lumos is an independent project and is not affiliated with Gigabyte, Kingston, Lian Li or NVIDIA.

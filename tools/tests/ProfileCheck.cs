@@ -144,6 +144,66 @@ namespace Prism
             try { SecureInstall.RegisterTask(SecureInstall.InstalledExePath); } catch (InvalidOperationException) { blockedTask = true; }
             Check(blockedInstall && blockedTask, "test build refuses real Program Files install and task registration");
 
+            // Settings.Save must refuse to overwrite existing settings when ReadFailed is set.
+            var badSettings = new Settings { ReadFailed = true, LoadError = "access denied" };
+            bool refusedSave = false;
+            try { badSettings.Save(); } catch (IOException) { refusedSave = true; }
+            Check(refusedSave, "Settings.Save refuses to overwrite settings that failed to load");
+
+            // DeviceDatabase loads built-in devices.json from memory without writing it to AppData.
+            var dbProblems = new List<string>();
+            var dbEntries = DeviceDatabase.Load(dbProblems);
+            Check(dbEntries.Count > 0 && !File.Exists(Path.Combine(LumosData.Folder, "devices.json")),
+                "DeviceDatabase loads built-in devices.json from memory without writing to AppData");
+
+            // Migration junction tests: Prism as a junction copies nothing; Prism\logs junction never copies marker file.
+            string jRoot = Path.Combine(Path.GetTempPath(), "lumos-mig-junc-" + Guid.NewGuid().ToString("N"));
+            string cmdExePath = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.System), "cmd.exe");
+            string appDataA = Path.Combine(jRoot, "adA");
+            string realPrismA = Path.Combine(jRoot, "realPrismA");
+            string prismJuncA = Path.Combine(appDataA, "Prism");
+            string appDataB = Path.Combine(jRoot, "adB");
+            string realLogsB = Path.Combine(jRoot, "realLogsB");
+            string prismDirB = Path.Combine(appDataB, "Prism");
+            string logsJuncB = Path.Combine(prismDirB, "logs");
+            try
+            {
+                Directory.CreateDirectory(appDataA);
+                Directory.CreateDirectory(realPrismA);
+                File.WriteAllText(Path.Combine(realPrismA, "settings.ini"), "color=AABBCC\r\n");
+                File.WriteAllText(Path.Combine(realPrismA, "devices.user.json"), "[]");
+                using (var p = System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(cmdExePath,
+                    "/c mklink /J \"" + prismJuncA + "\" \"" + realPrismA + "\"")
+                    { UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true, RedirectStandardError = true }))
+                { p.StandardOutput.ReadToEnd(); p.StandardError.ReadToEnd(); p.WaitForExit(10000); }
+
+                bool migratedA = LumosData.MigrateFromPrism(appDataA);
+                Check(!migratedA && !Directory.Exists(Path.Combine(appDataA, "Lumos")),
+                    "MigrateFromPrism skips Prism junction without throwing and copies nothing");
+
+                Directory.CreateDirectory(prismDirB);
+                Directory.CreateDirectory(realLogsB);
+                File.WriteAllText(Path.Combine(prismDirB, "settings.ini"), "color=123456\r\n");
+                File.WriteAllText(Path.Combine(realLogsB, "marker.log"), "secret-marker");
+                using (var p = System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(cmdExePath,
+                    "/c mklink /J \"" + logsJuncB + "\" \"" + realLogsB + "\"")
+                    { UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true, RedirectStandardError = true }))
+                { p.StandardOutput.ReadToEnd(); p.StandardError.ReadToEnd(); p.WaitForExit(10000); }
+
+                bool migratedB = LumosData.MigrateFromPrism(appDataB);
+                string lumosB = Path.Combine(appDataB, "Lumos");
+                bool markerCopied = Directory.Exists(lumosB)
+                    && Directory.GetFiles(lumosB, "marker.log", SearchOption.AllDirectories).Length > 0;
+                Check(migratedB && File.Exists(Path.Combine(lumosB, "settings.ini")) && !markerCopied,
+                    "MigrateFromPrism migrates settings and never copies marker behind Prism\\logs junction");
+            }
+            finally
+            {
+                try { if (Directory.Exists(prismJuncA)) Directory.Delete(prismJuncA, false); } catch { }
+                try { if (Directory.Exists(logsJuncB)) Directory.Delete(logsJuncB, false); } catch { }
+                try { Directory.Delete(jRoot, true); } catch { }
+            }
+
             // Isolated temp-folder copy test: only Lumos.exe + license/readme copied, plugins skipped,
             // devices.json & PawnIO module NOT copied, custom effect *.json preserved into user effects folder.
             string tempRoot = Path.Combine(Path.GetTempPath(), "lumos-inst-test-" + Guid.NewGuid().ToString("N"));
@@ -250,6 +310,137 @@ namespace Prism
             }
             finally
             {
+                try { Directory.Delete(tempRoot, true); } catch { }
+            }
+        }
+
+        static string RunProbeExe(string exePath, string workingDir)
+        {
+            var psi = new System.Diagnostics.ProcessStartInfo(exePath)
+            {
+                UseShellExecute = false,
+                CreateNoWindow = true,
+                RedirectStandardOutput = true,
+                RedirectStandardError = true,
+                WorkingDirectory = workingDir,
+            };
+            using (var p = System.Diagnostics.Process.Start(psi))
+            {
+                string so = p.StandardOutput.ReadToEnd();
+                string se = p.StandardError.ReadToEnd();
+                p.WaitForExit(15000);
+                return p.ExitCode == 0 ? so.Trim() : ("EXIT=" + p.ExitCode + " " + so.Trim() + " " + se.Trim());
+            }
+        }
+
+        static void CheckNativeDllSecurity()
+        {
+            string sys32 = Environment.GetFolderPath(Environment.SpecialFolder.System);
+            string pf = @"C:\TestPF";
+            string norm, reason;
+
+            // PawnIO InstallLocation path validation cases
+            Check(!PawnSmbus.TryValidateInstallDir("PawnIO", pf, out norm, out reason), "PawnIO rejects relative path");
+            Check(!PawnSmbus.TryValidateInstallDir(@".\PawnIO", pf, out norm, out reason), "PawnIO rejects dot-relative path");
+            Check(!PawnSmbus.TryValidateInstallDir(@"\\server\share\PawnIO", pf, out norm, out reason), "PawnIO rejects UNC path");
+            Check(!PawnSmbus.TryValidateInstallDir("//server/share/PawnIO", pf, out norm, out reason), "PawnIO rejects slash UNC path");
+            Check(!PawnSmbus.TryValidateInstallDir(@"C:\Users\Alice\PawnIO", pf, out norm, out reason), "PawnIO rejects path outside Program Files");
+            Check(!PawnSmbus.TryValidateInstallDir(@"C:\TestPF2\PawnIO", pf, out norm, out reason), "PawnIO rejects sibling prefix outside Program Files");
+            Check(!PawnSmbus.TryValidateInstallDir(@"C:\TestPF\..\Other\PawnIO", pf, out norm, out reason), "PawnIO rejects traversal outside Program Files");
+            Check(!PawnSmbus.TryValidateInstallDir(@"C:\TestPF", pf, out norm, out reason), "PawnIO rejects Program Files root itself");
+            Check(PawnSmbus.TryValidateInstallDir("  \"C:\\TestPF\\PawnIO\\\"  ", pf, out norm, out reason)
+                && string.Equals(norm, @"C:\TestPF\PawnIO", StringComparison.OrdinalIgnoreCase),
+                "PawnIO accepts and canonicalizes quoted path inside Program Files");
+
+            // Reparse point (junction) and valid temp-root PawnIO folder checks
+            string tempRoot = Path.Combine(Path.GetTempPath(), "lumos-dllsec-" + Guid.NewGuid().ToString("N"));
+            string fakePf = Path.Combine(tempRoot, "PF");
+            string realTarget = Path.Combine(tempRoot, "real-pawn");
+            string validDir = Path.Combine(fakePf, "PawnIO");
+            string junctionDir = Path.Combine(fakePf, "PawnLink");
+            string csc = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows), @"Microsoft.NET\Framework64\v4.0.30319\csc.exe");
+            try
+            {
+                Directory.CreateDirectory(validDir);
+                Directory.CreateDirectory(realTarget);
+                string dllInValid = Path.Combine(validDir, "PawnIOLib.dll");
+                string dllInReal = Path.Combine(realTarget, "PawnIOLib.dll");
+                File.WriteAllText(dllInValid, "dummy");
+                File.WriteAllText(dllInReal, "dummy");
+
+                string resolved, resReason;
+                Check(PawnSmbus.TryResolveDllPath(validDir, fakePf, out resolved, out resReason)
+                    && string.Equals(resolved, dllInValid, StringComparison.OrdinalIgnoreCase),
+                    "PawnIO accepts valid folder with PawnIOLib.dll inside Program Files");
+
+                // Create a real NTFS junction via cmd mklink /J to verify reparse-point rejection
+                string cmdExe = Path.Combine(sys32, "cmd.exe");
+                var mk = new System.Diagnostics.ProcessStartInfo(cmdExe, "/c mklink /J \"" + junctionDir + "\" \"" + realTarget + "\"")
+                {
+                    UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true, RedirectStandardError = true
+                };
+                using (var mp = System.Diagnostics.Process.Start(mk))
+                {
+                    mp.StandardOutput.ReadToEnd();
+                    mp.StandardError.ReadToEnd();
+                    mp.WaitForExit(10000);
+                }
+                Check(Directory.Exists(junctionDir) && !PawnSmbus.TryResolveDllPath(junctionDir, fakePf, out resolved, out resReason),
+                    "PawnIO rejects reparse point (junction) inside Program Files");
+
+                // Decoy hid.dll test with control build (without DefaultDllImportSearchPaths)
+                string sysHid = Path.Combine(sys32, "hid.dll");
+                string decoyDir = Path.Combine(tempRoot, "decoy");
+                Directory.CreateDirectory(decoyDir);
+                string decoyHid = Path.Combine(decoyDir, "hid.dll");
+                File.Copy(sysHid, decoyHid);
+
+                string probeCs = Path.Combine(tempRoot, "HidProbe.cs");
+                File.WriteAllText(probeCs,
+                    "using System; using System.Runtime.InteropServices; using System.Text;\r\n" +
+                    "class HidProbe {\r\n" +
+                    "  [DllImport(\"hid.dll\")] static extern void HidD_GetHidGuid(out Guid g);\r\n" +
+                    "  [DllImport(\"kernel32.dll\", CharSet = CharSet.Unicode)] static extern IntPtr GetModuleHandle(string name);\r\n" +
+                    "  [DllImport(\"kernel32.dll\", CharSet = CharSet.Unicode)] static extern uint GetModuleFileName(IntPtr h, StringBuilder b, int n);\r\n" +
+                    "  static void Main() {\r\n" +
+                    "    Guid g; HidD_GetHidGuid(out g);\r\n" +
+                    "    var sb = new StringBuilder(1024);\r\n" +
+                    "    uint len = GetModuleFileName(GetModuleHandle(\"hid.dll\"), sb, sb.Capacity);\r\n" +
+                    "    Console.WriteLine(len > 0 ? sb.ToString() : \"UNKNOWN\");\r\n" +
+                    "  }\r\n" +
+                    "}");
+
+                string attrFile = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, @"..\..\src\Core\NativeSearchPath.cs");
+                if (!File.Exists(attrFile)) attrFile = Path.GetFullPath(@"src\Core\NativeSearchPath.cs");
+                string protectedExe = Path.Combine(decoyDir, "probe_protected.exe");
+                string controlExe = Path.Combine(decoyDir, "probe_control.exe");
+
+                foreach (var pair in new[] { new[] { protectedExe, "\"" + attrFile + "\"" }, new[] { controlExe, "" } })
+                {
+                    string extra = pair[1].Length > 0 ? " " + pair[1] : "";
+                    var cpsi = new System.Diagnostics.ProcessStartInfo(csc, "/nologo /platform:x64 /target:exe /out:\"" + pair[0] + "\" \"" + probeCs + "\"" + extra)
+                    {
+                        UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true, RedirectStandardError = true
+                    };
+                    using (var cp = System.Diagnostics.Process.Start(cpsi))
+                    {
+                        string co = cp.StandardOutput.ReadToEnd();
+                        string ce = cp.StandardError.ReadToEnd();
+                        cp.WaitForExit(15000);
+                        if (cp.ExitCode != 0) throw new InvalidOperationException("Probe compile failed: " + co + ce);
+                    }
+                }
+
+                string protectedLoaded = RunProbeExe(protectedExe, decoyDir);
+                string controlLoaded = RunProbeExe(controlExe, decoyDir);
+                Check(controlLoaded.StartsWith(decoyDir + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase),
+                    "control build without DefaultDllImportSearchPaths loads decoy hid.dll (" + controlLoaded + ")");
+                Check(protectedLoaded.StartsWith(sys32 + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase),
+                    "protected build with DefaultDllImportSearchPaths loads System32 hid.dll (" + protectedLoaded + ")");
+            }
+            finally
+            {
+                try { if (Directory.Exists(junctionDir)) Directory.Delete(junctionDir, false); } catch { }
                 try { Directory.Delete(tempRoot, true); } catch { }
             }
         }
@@ -396,8 +587,7 @@ namespace Prism
             // Generated command line & script safety (ASCII + all four Unicode single-quote delimiters)
             const string curly = "\u2018\u2019\u201A\u201B";
             string trickyTarget = @"C:\Temp\space dir\O'Brien " + curly + @" $cost (a&b)\تجربة\Lumos.exe";
-            string trickyStage = @"C:\Temp\Lumos-update-" + curly + @"-123\Lumos.exe";
-            string script = Updates.BuildInstallerScript(trickyTarget, trickyStage, validLower, "v99.0.0", ok.PageUrl, 4242, new[] { "--hidden" });
+            string script = Updates.BuildInstallerScript(trickyTarget, validLower, "v99.0.0", ok.PageUrl, 4242, new[] { "--hidden" }, true);
             string psArgs = Updates.BuildInstallerArguments(script);
             Check(File.Exists(Updates.PowerShellPath())
                 && Updates.PowerShellPath().IndexOf(@"\System32\WindowsPowerShell\v1.0\powershell.exe", StringComparison.OrdinalIgnoreCase) >= 0,
@@ -407,21 +597,22 @@ namespace Prism
                 && psArgs.IndexOf(".ps1", StringComparison.OrdinalIgnoreCase) < 0,
                 "installer command uses -NoProfile -Command without script file or EncodedCommand");
             Check(script.IndexOf('"') < 0 && script.IndexOf('\n') < 0 && script.IndexOf('\r') < 0
-                && script.Contains("'C:\\Temp\\space dir\\O''Brien \u2018\u2018\u2019\u2019\u201A\u201A\u201B\u201B $cost (a&b)\\تجربة\\Lumos.exe'")
-                && script.Contains("'C:\\Temp\\Lumos-update-\u2018\u2018\u2019\u2019\u201A\u201A\u201B\u201B-123\\Lumos.exe'"),
+                && script.Contains("'C:\\Temp\\space dir\\O''Brien \u2018\u2018\u2019\u2019\u201A\u201A\u201B\u201B $cost (a&b)\\تجربة\\Lumos.exe'"),
                 "installer script safely doubles ASCII and all four Unicode single quotes on one line");
             string portablePath = @"C:\Users\Alice\Downloads\PortableLumos\Lumos.exe";
             string protectedPath = @"C:\Program Files\Lumos\Lumos.exe";
-            string portableScript = Updates.BuildInstallerScript(protectedPath, trickyStage, validLower, "v99.0.0", ok.PageUrl, 4242, new[] { "--hidden" }, true);
+            string portableScript = Updates.BuildInstallerScript(protectedPath, validLower, "v99.0.0", ok.PageUrl, 4242, new[] { "--hidden" }, true);
             Check(portableScript.IndexOf(portablePath, StringComparison.OrdinalIgnoreCase) < 0
                 && portableScript.Contains("$target='C:\\Program Files\\Lumos\\Lumos.exe'")
                 && portableScript.Contains("Get-FileHash -LiteralPath $tmp -Algorithm SHA256")
-                && portableScript.IndexOf("Get-FileHash -LiteralPath $staged", StringComparison.OrdinalIgnoreCase) < 0
+                && portableScript.IndexOf("$staged", StringComparison.OrdinalIgnoreCase) < 0
+                && portableScript.IndexOf("Lumos-update-", StringComparison.OrdinalIgnoreCase) < 0
+                && portableScript.IndexOf("Copy-Item", StringComparison.OrdinalIgnoreCase) < 0
                 && portableScript.Contains("Assert-ProtectedAcl $dir $true")
                 && portableScript.Contains("$targetSafe=$false")
                 && portableScript.Contains("if($hadInstalled -and $targetSafe -and (Test-Path -LiteralPath $target))")
                 && portableScript.Contains("No previous installed copy was found. Please start Lumos manually."),
-                "updater script targets only protected path, never hashes staged directly, enforces ACL, and gates relaunch on targetSafe");
+                "updater script targets only protected path, never touches TEMP, enforces ACL, and gates relaunch on targetSafe");
 
             CheckInstallerAstStructure(validLower, ok.PageUrl);
             CheckInstallerEndToEnd();
@@ -491,7 +682,7 @@ namespace Prism
         static void CheckInstallerAstStructure(string sha256, string releaseUrl)
         {
             string baseline = Updates.BuildInstallerScript(
-                @"C:\Temp\plain\Lumos.exe", @"C:\Temp\Lumos-update-base\Lumos.exe", sha256, "v99.0.0", releaseUrl, 4242, new[] { "--hidden" });
+                @"C:\Temp\plain\Lumos.exe", sha256, "v99.0.0", releaseUrl, 4242, new[] { "--hidden" });
             string baseSig = GetAstSignature(baseline);
             bool allMatch = baseSig.StartsWith("SIG=", StringComparison.Ordinal);
             string[] quoteChars = { "'", "\u2018", "\u2019", "\u201A", "\u201B" };
@@ -500,7 +691,6 @@ namespace Prism
                 string inject = q + ";Write-Host PWNED;" + q;
                 string hostile = Updates.BuildInstallerScript(
                     @"C:\Temp\" + inject + @"\Lumos.exe",
-                    @"C:\Temp\Lumos-update-" + inject + @"\Lumos.exe",
                     sha256, "v99.0.0" + inject, releaseUrl, 4242, new[] { "--hidden" });
                 string sig = GetAstSignature(hostile);
                 if (sig != baseSig)
@@ -581,7 +771,8 @@ namespace Prism
                 string crashHash = Sha256File(crashBin);
                 string releaseUrl = Updates.ReleasePageUrl("v99.0.0");
 
-                // 1. Happy path with spaces, ASCII single quote, all four Unicode single quotes, $, parentheses, &, and non-ASCII
+                // 1. Happy path: CopyStagedToProtected copies from %TEMP% (with curly quotes), verifies hash, cleans %TEMP%,
+                //    then script waits, re-verifies, backs up, replaces, and starts exe at tricky Unicode path.
                 const string curly = "\u2018\u2019\u201A\u201B";
                 string dir1 = Path.Combine(root, @"space dir\O'Brien " + curly + @" $cost (a&b)\تجربة");
                 Directory.CreateDirectory(dir1);
@@ -591,27 +782,25 @@ namespace Prism
                 Directory.CreateDirectory(stageDir1);
                 string staged1 = Path.Combine(stageDir1, "Lumos.exe");
                 File.Copy(newBin, staged1);
+                string copiedTmp1 = Updates.CopyStagedToProtected(staged1, target1, newHash, false);
                 int waiterPid;
                 using (var wp = System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(waitBin) { UseShellExecute = false, CreateNoWindow = true }))
                     waiterPid = wp.Id;
                 string out1;
-                int ec1 = RunInstallerScript(Updates.BuildInstallerScript(target1, staged1, newHash, "v99.0.0", releaseUrl, waiterPid, new[] { "--hidden" }, false), out out1);
+                int ec1 = RunInstallerScript(Updates.BuildInstallerScript(target1, newHash, "v99.0.0", releaseUrl, waiterPid, new[] { "--hidden" }, false), out out1);
                 string log1 = File.Exists(Path.Combine(dir1, "started.log")) ? File.ReadAllText(Path.Combine(dir1, "started.log")) : "";
-                Check(ec1 == 0 && Sha256File(target1) == newHash && File.Exists(target1 + ".bak") && Sha256File(target1 + ".bak") == oldHash
+                Check(ec1 == 0 && copiedTmp1 == target1 + ".new" && Sha256File(target1) == newHash && File.Exists(target1 + ".bak") && Sha256File(target1 + ".bak") == oldHash
                     && !File.Exists(staged1) && !Directory.Exists(stageDir1) && log1.Contains("new:--hidden"),
-                    "E2E happy path waits, verifies, backs up, replaces, cleans up, and starts exe at tricky Unicode path");
+                    "E2E happy path copies staged, cleans TEMP, waits, verifies, backs up, replaces, and starts exe at tricky Unicode path");
 
-                // 2. Hash mismatch keeps old exe and restarts it
+                // 2. Hash mismatch in protected .new keeps old exe and restarts it
                 string dir2 = Path.Combine(root, "case2-hash");
                 Directory.CreateDirectory(dir2);
                 string target2 = Path.Combine(dir2, "Lumos.exe");
                 File.Copy(oldBin, target2);
-                string stageDir2 = Path.Combine(root, "Lumos-update-case2");
-                Directory.CreateDirectory(stageDir2);
-                string staged2 = Path.Combine(stageDir2, "Lumos.exe");
-                File.WriteAllText(staged2, "tampered");
+                File.WriteAllText(target2 + ".new", "tampered");
                 string out2;
-                int ec2 = RunInstallerScript(Updates.BuildInstallerScript(target2, staged2, newHash, "v99.0.0", releaseUrl, 999999, null, false), out out2);
+                int ec2 = RunInstallerScript(Updates.BuildInstallerScript(target2, newHash, "v99.0.0", releaseUrl, 999999, null, false), out out2);
                 string log2 = WaitForLog(dir2, "old:");
                 bool ok2 = ec2 != 0 && Sha256File(target2) == oldHash && out2.Contains("SHA-256") && out2.Contains(releaseUrl) && log2.Contains("old:");
                 if (!ok2) Console.WriteLine("  CASE2 ec=" + ec2 + " log=[" + log2.Trim() + "] out=[" + out2.Replace("\r", " ").Replace("\n", " | ") + "]");
@@ -622,12 +811,9 @@ namespace Prism
                 Directory.CreateDirectory(dir3);
                 string target3 = Path.Combine(dir3, "Lumos.exe");
                 File.Copy(oldBin, target3);
-                string stageDir3 = Path.Combine(root, "Lumos-update-case3");
-                Directory.CreateDirectory(stageDir3);
-                string staged3 = Path.Combine(stageDir3, "Lumos.exe");
-                File.Copy(crashBin, staged3);
+                File.Copy(crashBin, target3 + ".new");
                 string out3;
-                int ec3 = RunInstallerScript(Updates.BuildInstallerScript(target3, staged3, crashHash, "v99.0.0", releaseUrl, 999999, null, false), out out3);
+                int ec3 = RunInstallerScript(Updates.BuildInstallerScript(target3, crashHash, "v99.0.0", releaseUrl, 999999, null, false), out out3);
                 string log3 = WaitForLog(dir3, "old:");
                 bool ok3 = ec3 != 0 && Sha256File(target3) == oldHash && out3.Contains("restored") && out3.Contains(releaseUrl)
                     && log3.Contains("crash:") && log3.Contains("old:");
@@ -639,14 +825,11 @@ namespace Prism
                 Directory.CreateDirectory(dir4);
                 string target4 = Path.Combine(dir4, "Lumos.exe");
                 File.Copy(oldBin, target4);
-                string stageDir4 = Path.Combine(root, "Lumos-update-case4");
-                Directory.CreateDirectory(stageDir4);
-                string staged4 = Path.Combine(stageDir4, "Lumos.exe");
-                File.Copy(newBin, staged4);
+                File.Copy(newBin, target4 + ".new");
                 int ec4;
                 string out4;
                 using (var locker = new FileStream(target4, FileMode.Open, FileAccess.Read, FileShare.Read))
-                    ec4 = RunInstallerScript(Updates.BuildInstallerScript(target4, staged4, newHash, "v99.0.0", releaseUrl, 999999, null, false), out out4);
+                    ec4 = RunInstallerScript(Updates.BuildInstallerScript(target4, newHash, "v99.0.0", releaseUrl, 999999, null, false), out out4);
                 string log4 = WaitForLog(dir4, "old:");
                 bool ok4 = ec4 != 0 && Sha256File(target4) == oldHash && out4.Contains("Update failed:") && out4.Contains(releaseUrl) && log4.Contains("old:");
                 if (!ok4) Console.WriteLine("  CASE4 ec=" + ec4 + " log=[" + log4.Trim() + "] out=[" + out4.Replace("\r", " ").Replace("\n", " | ") + "]");
@@ -654,12 +837,8 @@ namespace Prism
 
                 // 5. Missing/unwritable destination folder -> fails cleanly with plain English message + releases URL
                 string missingTarget = Path.Combine(root, "missing-folder", "Lumos.exe");
-                string stageDir5 = Path.Combine(root, "Lumos-update-case5");
-                Directory.CreateDirectory(stageDir5);
-                string staged5 = Path.Combine(stageDir5, "Lumos.exe");
-                File.Copy(newBin, staged5);
                 string out5;
-                int ec5 = RunInstallerScript(Updates.BuildInstallerScript(missingTarget, staged5, newHash, "v99.0.0", releaseUrl, 999999, null, false), out out5);
+                int ec5 = RunInstallerScript(Updates.BuildInstallerScript(missingTarget, newHash, "v99.0.0", releaseUrl, 999999, null, false), out out5);
                 Check(ec5 != 0 && !File.Exists(missingTarget) && out5.Contains("does not exist") && out5.Contains(releaseUrl),
                     "E2E missing install folder fails cleanly with plain English message and releases URL");
 
@@ -667,12 +846,9 @@ namespace Prism
                 string dir6 = Path.Combine(root, "case6-first-fail");
                 Directory.CreateDirectory(dir6);
                 string target6 = Path.Combine(dir6, "Lumos.exe");
-                string stageDir6 = Path.Combine(root, "Lumos-update-case6");
-                Directory.CreateDirectory(stageDir6);
-                string staged6 = Path.Combine(stageDir6, "Lumos.exe");
-                File.WriteAllText(staged6, "tampered");
+                File.WriteAllText(target6 + ".new", "tampered");
                 string out6;
-                int ec6 = RunInstallerScript(Updates.BuildInstallerScript(target6, staged6, newHash, "v99.0.0", releaseUrl, 999999, null, false), out out6);
+                int ec6 = RunInstallerScript(Updates.BuildInstallerScript(target6, newHash, "v99.0.0", releaseUrl, 999999, null, false), out out6);
                 Check(ec6 != 0 && !File.Exists(target6) && !File.Exists(Path.Combine(dir6, "started.log"))
                     && out6.Contains("No previous installed copy was found. Please start Lumos manually.")
                     && out6.Contains(releaseUrl),
@@ -682,12 +858,9 @@ namespace Prism
                 string dir7 = Path.Combine(root, "case7-bad-acl");
                 Directory.CreateDirectory(dir7);
                 string target7 = Path.Combine(dir7, "Lumos.exe");
-                string stageDir7 = Path.Combine(root, "Lumos-update-case7");
-                Directory.CreateDirectory(stageDir7);
-                string staged7 = Path.Combine(stageDir7, "Lumos.exe");
-                File.Copy(newBin, staged7);
+                File.Copy(newBin, target7 + ".new");
                 string out7;
-                int ec7 = RunInstallerScript(Updates.BuildInstallerScript(target7, staged7, newHash, "v99.0.0", releaseUrl, 999999, null, true), out out7);
+                int ec7 = RunInstallerScript(Updates.BuildInstallerScript(target7, newHash, "v99.0.0", releaseUrl, 999999, null, true), out out7);
                 Check(ec7 != 0 && !File.Exists(target7) && out7.Contains("Update failed:"),
                     "E2E updater refuses unprotected install folder when ACL check is enabled");
 
@@ -696,12 +869,9 @@ namespace Prism
                 Directory.CreateDirectory(dir7b);
                 string target7b = Path.Combine(dir7b, "Lumos.exe");
                 File.Copy(oldBin, target7b);
-                string stageDir7b = Path.Combine(root, "Lumos-update-case7b");
-                Directory.CreateDirectory(stageDir7b);
-                string staged7b = Path.Combine(stageDir7b, "Lumos.exe");
-                File.Copy(newBin, staged7b);
+                File.Copy(newBin, target7b + ".new");
                 string out7b;
-                int ec7b = RunInstallerScript(Updates.BuildInstallerScript(target7b, staged7b, newHash, "v99.0.0", releaseUrl, 999999, null, true), out out7b);
+                int ec7b = RunInstallerScript(Updates.BuildInstallerScript(target7b, newHash, "v99.0.0", releaseUrl, 999999, null, true), out out7b);
                 Check(ec7b != 0 && Sha256File(target7b) == oldHash && !File.Exists(Path.Combine(dir7b, "started.log"))
                     && out7b.Contains("did not pass security checks and was not started"),
                     "E2E updater refuses to relaunch existing exe when ACL check fails");
@@ -863,6 +1033,7 @@ namespace Prism
                         CheckUpdatesAndReports();
                         CheckSecureInstall();
                         CheckCodePluginsRemoved();
+                        CheckNativeDllSecurity();
                         CheckHardwareGuards();
                         CustomEffectCheck.Run(Check);
                         PowerOffCheck.Run(Check);
@@ -884,7 +1055,9 @@ namespace Prism
                     Check(ini.Contains("color=FF8080") && ini.Contains("brightness=40"), "color and brightness are kept");
                     Check(!ini.Contains("plugins="), "migrated settings drop legacy plugins entries");
                     Check(File.Exists(Path.Combine(lumos, "devices.user.json")), "device overrides are copied");
-                    Check(File.Exists(Path.Combine(lumos, "logs", "prism.log")), "logs are copied");
+                    Check(!File.Exists(Path.Combine(lumos, "logs", "prism.log"))
+                        && File.Exists(Path.Combine(legacy, "logs", "prism.log")),
+                        "legacy logs stay in Prism folder and are not copied");
                     Check(File.Exists(Path.Combine(legacy, "settings.ini")), "the old Prism folder is left intact");
                     Check((Settings.Load().Color.ToArgb() & 0xFFFFFF) == 0xFF8080, "Settings.Load reads migrated settings cleanly");
                     Check(Settings.Load().OffOnPowerDown, "shutdown setting defaults on with legacy settings");

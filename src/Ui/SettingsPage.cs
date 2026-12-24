@@ -89,8 +89,9 @@ namespace Prism
             {
                 try
                 {
-                    Directory.CreateDirectory(Log.Folder);
-                    Process.Start("explorer.exe", "\"" + Log.Folder + "\"");
+                    UserFiles.Run(delegate { Directory.CreateDirectory(Log.Folder); });
+                    string explorer = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows), "explorer.exe");
+                    using (Process.Start(new ProcessStartInfo(explorer, "\"" + Log.Folder + "\"") { UseShellExecute = false })) { }
                     LumosLayout.SetBanner(settingsStatus, "");
                 }
                 catch (Exception ex) { LumosLayout.SetBanner(settingsStatus, "Could not open logs: " + ex.Message); }
@@ -292,8 +293,10 @@ namespace Prism
             try
             {
                 // Persist the attempt before contacting GitHub, including failed checks.
+                // A settings write failure must not abort the update check.
                 settings.LastUpdateCheckUtcTicks = now;
-                settings.Save();
+                try { settings.Save(); }
+                catch (Exception saveEx) { Log.Warn("Could not save update check time: " + saveEx.Message); }
                 ReleaseInfo release = await Updates.CheckReleaseAsync();
                 if (IsDisposed || Disposing) return;
                 if (release == null)

@@ -26,6 +26,8 @@ namespace Prism
         public string SkippedUpdateTag = "";
         public bool OffOnPowerDown = true;
         public long LastUpdateCheckUtcTicks;
+        public bool ReadFailed;
+        public string LoadError;
         // Id of a software effect (Effects\*); empty = the hardware effect above.
         public string SoftwareEffect = "";
         // Channel order per device: the color each device shows for our red, green and blue
@@ -96,10 +98,30 @@ namespace Prism
         public static Settings Load()
         {
             var s = new Settings();
+            string[] lines = null;
             try
             {
-                if (!File.Exists(FilePath)) return s;
-                foreach (string line in File.ReadAllLines(FilePath))
+                lines = UserFiles.Run(delegate
+                {
+                    if (!File.Exists(FilePath)) return null;
+                    return File.ReadAllLines(FilePath);
+                });
+            }
+            catch (Exception ex)
+            {
+                // Never overwrite existing settings with defaults when they could not be read.
+                s.ReadFailed = true;
+                s.LoadError = ex.Message;
+                if (ex is UserTokenException)
+                    Log.Problem("UserFiles", ex.Message);
+                else
+                    Log.Warn("Could not read settings.ini; refusing to overwrite it: " + ex.Message);
+                return s;
+            }
+            if (lines == null) return s;
+            try
+            {
+                foreach (string line in lines)
                 {
                     int eq = line.IndexOf('=');
                     if (eq <= 0) continue;
@@ -204,8 +226,8 @@ namespace Prism
 
         public void Save()
         {
-            Directory.CreateDirectory(Dir);
-            string tmp = FilePath + ".tmp";
+            if (ReadFailed)
+                throw new IOException("Refusing to overwrite existing settings that could not be read: " + (LoadError ?? "unknown error"));
             var lines = new System.Collections.Generic.List<string>
             {
                 "effect=" + Effect,
@@ -227,9 +249,14 @@ namespace Prism
             foreach (var kv in Orders) lines.Add("order." + kv.Key + "=" + kv.Value);
             foreach (var kv in Phases) lines.Add("phase." + kv.Key + "=" + kv.Value);
             foreach (var kv in StripLeds) lines.Add("leds." + kv.Key + "=" + string.Join(",", kv.Value));
-            File.WriteAllLines(tmp, lines);
-            if (File.Exists(FilePath)) File.Replace(tmp, FilePath, null);
-            else File.Move(tmp, FilePath);
+            UserFiles.Run(delegate
+            {
+                Directory.CreateDirectory(Dir);
+                string tmp = FilePath + ".tmp";
+                File.WriteAllLines(tmp, lines);
+                if (File.Exists(FilePath)) File.Replace(tmp, FilePath, null);
+                else File.Move(tmp, FilePath);
+            });
         }
     }
 
@@ -821,7 +848,14 @@ namespace Prism
                 }
                 try
                 {
-                    if (LumosData.MigrateFromPrism()) Log.Info("Copied Prism settings, device overrides, and available logs to Lumos.");
+                    if (LumosData.MigrateFromPrism()) Log.Info("Copied Prism settings and device overrides to Lumos.");
+                    if (LumosData.MigrationTokenError != null)
+                    {
+                        Log.Problem("UserFiles", LumosData.MigrationTokenError);
+                        MessageBox.Show("Lumos could not open your user folder safely and will run with default settings without saving changes.\n\n" + LumosData.MigrationTokenError,
+                            "Lumos", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                    }
+                    foreach (string w in LumosData.MigrationWarnings) Log.Warn("Migration: " + w);
                 }
                 catch (Exception ex)
                 {

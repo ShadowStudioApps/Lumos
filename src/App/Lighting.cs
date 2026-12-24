@@ -103,6 +103,7 @@ namespace Prism
         {
             this.lampArrayTestTarget = lampArrayTestTarget;
             PawnSmbus.Report = Log.Info;
+            NvI2c.Report = Log.Info;
             Plugins = new CodePlugins();
         }
 

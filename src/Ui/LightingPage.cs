@@ -863,7 +863,7 @@ namespace Prism
                 {
                     if (!ConfirmAction("Delete effect?", "This will permanently delete \u201c" + effect.Name + "\u201d and its file.\n" +
                         effect.FilePath, "Delete")) return;
-                    try { System.IO.File.Delete(effect.FilePath); }
+                    try { UserFiles.Run(delegate { System.IO.File.Delete(effect.FilePath); }); }
                     catch (Exception ex) { LumosLayout.SetBanner(status, "Could not delete effect: " + ex.Message); return; }
                     RefreshCustom();
                 });

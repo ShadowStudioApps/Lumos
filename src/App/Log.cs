@@ -63,18 +63,21 @@ namespace Prism
         {
             lock (sync)
             {
-                var current = File.Exists(FilePath) ? File.ReadAllLines(FilePath) : new string[0];
-                var result = new StringBuilder();
-                string previous = Path.Combine(Folder, "prism.1.log");
-                if (current.Length < count && File.Exists(previous))
+                return UserFiles.Run(delegate
                 {
-                    var older = File.ReadAllLines(previous);
-                    for (int i = Math.Max(0, older.Length - (count - current.Length)); i < older.Length; i++)
-                        result.AppendLine(older[i]);
-                }
-                for (int i = Math.Max(0, current.Length - count); i < current.Length; i++)
-                    result.AppendLine(current[i]);
-                return result.ToString();
+                    var current = File.Exists(FilePath) ? File.ReadAllLines(FilePath) : new string[0];
+                    var result = new StringBuilder();
+                    string previous = Path.Combine(Folder, "prism.1.log");
+                    if (current.Length < count && File.Exists(previous))
+                    {
+                        var older = File.ReadAllLines(previous);
+                        for (int i = Math.Max(0, older.Length - (count - current.Length)); i < older.Length; i++)
+                            result.AppendLine(older[i]);
+                    }
+                    for (int i = Math.Max(0, current.Length - count); i < current.Length; i++)
+                        result.AppendLine(current[i]);
+                    return result.ToString();
+                });
             }
         }
 
@@ -84,17 +87,20 @@ namespace Prism
             {
                 lock (sync)
                 {
-                    Directory.CreateDirectory(Folder);
-                    var file = new FileInfo(FilePath);
-                    if (file.Exists && file.Length > MaxBytes)
+                    UserFiles.Run(delegate
                     {
-                        string old = Path.Combine(Folder, "prism.1.log");
-                        if (File.Exists(old)) File.Delete(old);
-                        File.Move(FilePath, old);
-                    }
-                    File.AppendAllText(FilePath,
-                        DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss.fff") + " " + level + " " + message + Environment.NewLine,
-                        Encoding.UTF8);
+                        Directory.CreateDirectory(Folder);
+                        var file = new FileInfo(FilePath);
+                        if (file.Exists && file.Length > MaxBytes)
+                        {
+                            string old = Path.Combine(Folder, "prism.1.log");
+                            if (File.Exists(old)) File.Delete(old);
+                            File.Move(FilePath, old);
+                        }
+                        File.AppendAllText(FilePath,
+                            DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss.fff") + " " + level + " " + message + Environment.NewLine,
+                            Encoding.UTF8);
+                    });
                 }
             }
             catch

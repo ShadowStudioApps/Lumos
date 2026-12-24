@@ -372,22 +372,35 @@ namespace Prism
 
         // Copies only allowed documentation/license files beside Lumos.exe. Never copies DLLs,
         // devices.json, PawnIO modules, or subdirectories.
+        // Source reads run de-elevated; protected destination writes stay elevated.
         internal static List<string> CopyAllowedExtras(string sourceDir, string targetDir, bool applyAcl)
         {
             var copied = new List<string>();
-            if (string.IsNullOrEmpty(sourceDir) || !Directory.Exists(sourceDir) || HasReparsePoint(sourceDir))
-                return copied;
+            if (string.IsNullOrEmpty(sourceDir)) return copied;
+            bool srcValid = UserFiles.Run(delegate
+            {
+                return Directory.Exists(sourceDir) && !HasReparsePoint(sourceDir);
+            });
+            if (!srcValid) return copied;
             foreach (string name in AllowedExtraFiles)
             {
                 string src = Path.Combine(sourceDir, name);
-                if (!File.Exists(src) || HasReparsePoint(src)) continue;
+                FileStream inStream = UserFiles.Run(delegate
+                {
+                    if (!File.Exists(src) || HasReparsePoint(src)) return null;
+                    return new FileStream(src, FileMode.Open, FileAccess.Read, FileShare.Read);
+                });
+                if (inStream == null) continue;
                 string dst = Path.Combine(targetDir, name);
                 if (File.Exists(dst) && HasReparsePoint(dst))
+                {
+                    inStream.Dispose();
                     throw new IOException("Refusing linked destination file: " + dst);
+                }
                 string tmp = dst + ".install-" + Guid.NewGuid().ToString("N") + ".tmp";
                 try
                 {
-                    using (var inStream = new FileStream(src, FileMode.Open, FileAccess.Read, FileShare.Read))
+                    using (inStream)
                     using (var outStream = new FileStream(tmp, FileMode.CreateNew, FileAccess.Write, FileShare.None))
                         inStream.CopyTo(outStream);
                     if (applyAcl) ApplyAndVerifyAcl(tmp, false);
@@ -410,32 +423,41 @@ namespace Prism
         {
             if (string.IsNullOrEmpty(sourceDir) || string.IsNullOrEmpty(userEffectsDir)) return 0;
             string srcEffects = Path.Combine(sourceDir, "effects");
-            if (!Directory.Exists(srcEffects) || HasReparsePoint(srcEffects)) return 0;
-
             string[] files;
-            try { files = Directory.GetFiles(srcEffects, "*.json", SearchOption.TopDirectoryOnly); }
+            try
+            {
+                files = UserFiles.Run(delegate
+                {
+                    if (!Directory.Exists(srcEffects) || HasReparsePoint(srcEffects)) return null;
+                    return Directory.GetFiles(srcEffects, "*.json", SearchOption.TopDirectoryOnly);
+                });
+            }
             catch { return 0; }
-            if (files.Length == 0) return 0;
+            if (files == null || files.Length == 0) return 0;
 
             Array.Sort(files, StringComparer.OrdinalIgnoreCase);
             var ids = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "static", LibraryEffects.RetiredGalaxyId };
             foreach (var lib in LibraryEffects.Defaults()) ids.Add(lib.Id);
 
-            if (Directory.Exists(userEffectsDir) && !HasReparsePoint(userEffectsDir))
+            if (Directory.Exists(userEffectsDir))
             {
                 try
                 {
-                    foreach (string existing in Directory.GetFiles(userEffectsDir, "*.json", SearchOption.TopDirectoryOnly))
+                    UserFiles.Run(delegate
                     {
-                        try
+                        if (!Directory.Exists(userEffectsDir) || HasReparsePoint(userEffectsDir)) return;
+                        foreach (string existing in Directory.GetFiles(userEffectsDir, "*.json", SearchOption.TopDirectoryOnly))
                         {
-                            if (HasReparsePoint(existing)) continue;
-                            string json = ReadSmallUtf8(existing);
-                            var parsed = CustomFiles.Parse(json, ids, existing, false);
-                            ids.Add(parsed.Id);
+                            try
+                            {
+                                if (HasReparsePoint(existing)) continue;
+                                string json = ReadSmallUtf8(existing);
+                                var parsed = CustomFiles.Parse(json, ids, existing, false);
+                                ids.Add(parsed.Id);
+                            }
+                            catch { }
                         }
-                        catch { }
-                    }
+                    });
                 }
                 catch { }
             }
@@ -446,23 +468,32 @@ namespace Prism
                 try
                 {
                     if (!string.Equals(Path.GetExtension(path), ".json", StringComparison.OrdinalIgnoreCase)) continue;
-                    if (HasReparsePoint(path)) continue;
-                    string json = ReadSmallUtf8(path);
+                    string json = UserFiles.Run(delegate
+                    {
+                        if (HasReparsePoint(path)) return null;
+                        return ReadSmallUtf8(path);
+                    });
+                    if (json == null) continue;
                     var effect = CustomFiles.Parse(json, ids, path, false);
-                    Directory.CreateDirectory(userEffectsDir);
-                    if (HasReparsePoint(userEffectsDir)) return migrated;
-                    string dst = Path.Combine(userEffectsDir, effect.Id + ".json");
-                    if (File.Exists(dst)) continue;
-                    string tmp = dst + "." + Guid.NewGuid().ToString("N") + ".tmp";
-                    try
+                    bool wrote = UserFiles.Run(delegate
                     {
-                        File.WriteAllText(tmp, json, new UTF8Encoding(false, true));
-                        File.Move(tmp, dst);
-                    }
-                    finally
-                    {
-                        try { if (File.Exists(tmp)) File.Delete(tmp); } catch { }
-                    }
+                        Directory.CreateDirectory(userEffectsDir);
+                        if (HasReparsePoint(userEffectsDir)) return false;
+                        string dst = Path.Combine(userEffectsDir, effect.Id + ".json");
+                        if (File.Exists(dst)) return false;
+                        string tmp = dst + "." + Guid.NewGuid().ToString("N") + ".tmp";
+                        try
+                        {
+                            File.WriteAllText(tmp, json, new UTF8Encoding(false, true));
+                            File.Move(tmp, dst);
+                            return true;
+                        }
+                        finally
+                        {
+                            try { if (File.Exists(tmp)) File.Delete(tmp); } catch { }
+                        }
+                    });
+                    if (!wrote) continue;
                     ids.Add(effect.Id);
                     migrated++;
                 }

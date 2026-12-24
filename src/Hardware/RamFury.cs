@@ -33,7 +33,12 @@ namespace Prism
         // signature inside a begin/end transaction. Returns null when none is found.
         public static RamFury Open(string modulePath)
         {
-            return Open(ReadMemoryManufacturers, () => ProbeControllers(modulePath));
+            return Open(ReadMemoryManufacturers, () => ProbeControllers(System.IO.File.ReadAllBytes(modulePath)));
+        }
+
+        public static RamFury Open(byte[] moduleBytes)
+        {
+            return Open(ReadMemoryManufacturers, () => ProbeControllers(moduleBytes));
         }
 
         internal static RamFury Open(Func<IEnumerable<string>> readManufacturers, Func<RamFury> probe)
@@ -82,9 +87,9 @@ namespace Prism
                     using (module) yield return module["Manufacturer"] as string;
         }
 
-        private static RamFury ProbeControllers(string modulePath)
+        private static RamFury ProbeControllers(byte[] moduleBytes)
         {
-            var bus = PawnSmbus.Open(modulePath);
+            var bus = PawnSmbus.Open(moduleBytes);
             var ram = new RamFury(bus);
             try
             {

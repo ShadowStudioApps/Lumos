@@ -15,6 +15,7 @@ if /i "%~1"=="testapp" (
 )
 set "SOURCES=src\App\*.cs src\Ui\*.cs src\Core\*.cs src\Hardware\*.cs src\Effects\*.cs"
 if /i "%~1"=="test" goto test
+if /i "%~1"=="elevatedcheck" goto elevatedcheck
 if /i "%~1"=="lampcheck" goto lampcheck
 if not exist "%OUT%\obj" mkdir "%OUT%\obj"
 rem Keep the managed assembly name Prism for compatibility.
@@ -32,6 +33,12 @@ bin\test\ProfileCheck.exe fresh || exit /b 1
 bin\test\ProfileCheck.exe legacy || exit /b 1
 bin\test\ProfileCheck.exe legacy-enabled || exit /b 1
 exit /b 0
+
+:elevatedcheck
+if not exist bin\test mkdir bin\test
+"%CSC%" /nologo /platform:x64 /target:exe /main:Prism.ElevatedCheck /r:System.Management.dll /r:System.Web.Extensions.dll /out:bin\test\ElevatedCheck.exe %SOURCES% tools\tests\ElevatedCheck.cs || exit /b 1
+bin\test\ElevatedCheck.exe
+exit /b %errorlevel%
 
 :lampcheck
 if not exist bin\test mkdir bin\test

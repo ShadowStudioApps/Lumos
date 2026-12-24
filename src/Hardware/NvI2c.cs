@@ -36,6 +36,15 @@ namespace Prism
         [DllImport("nvapi64.dll", EntryPoint = "nvapi_QueryInterface", CallingConvention = CallingConvention.Cdecl)]
         static extern IntPtr NvQueryInterface(uint id);
 
+        [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+        static extern IntPtr GetModuleHandle(string lpModuleName);
+
+        [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+        static extern uint GetModuleFileName(IntPtr hModule, System.Text.StringBuilder lpFilename, int nSize);
+
+        internal static Action<string> Report { get; set; }
+        static bool loggedPath;
+
         static readonly object sync = new object();
         static bool ready;
         static EnumGpusFn enumGpus;
@@ -60,6 +69,17 @@ namespace Prism
             if (ready) return;
             if (IntPtr.Size != 8) throw new PlatformNotSupportedException("Lumos needs a 64-bit process for NVAPI.");
             int status = Fn<InitializeFn>(0x0150E828)();
+            if (!loggedPath)
+            {
+                loggedPath = true;
+                IntPtr mod = GetModuleHandle("nvapi64.dll");
+                if (mod != IntPtr.Zero && Report != null)
+                {
+                    var sb = new System.Text.StringBuilder(1024);
+                    if (GetModuleFileName(mod, sb, sb.Capacity) > 0)
+                        Report("Loaded nvapi64.dll from " + sb.ToString());
+                }
+            }
             if (status != 0) throw new InvalidOperationException("NvAPI_Initialize failed: " + status);
             enumGpus = Fn<EnumGpusFn>(0xE5AC921F);
             pciIds = Fn<PciIdsFn>(0x2DDFB66E);

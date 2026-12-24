@@ -313,8 +313,8 @@ namespace Prism
 
             ServicePointManager.SecurityProtocol = SecurityProtocolType.Tls12;
             string stageDir = Path.Combine(Path.GetTempPath(), "Lumos-update-" + Guid.NewGuid().ToString("N"));
-            Directory.CreateDirectory(stageDir);
             string stagedPath = Path.Combine(stageDir, AssetName);
+            UserFiles.Run(delegate { Directory.CreateDirectory(stageDir); });
             bool success = false;
             try
             {
@@ -349,8 +349,13 @@ namespace Prism
                                 throw new InvalidDataException("Update file size does not match GitHub metadata.");
                             long expectedTotal = info.Size > 0 ? info.Size : contentLen;
 
+                            // Open the staging file under the de-elevated user token; the open handle
+                            // may safely receive downloaded bytes after the impersonation scope ends.
                             using (var stream = response.GetResponseStream())
-                            using (var file = new FileStream(stagedPath, FileMode.CreateNew, FileAccess.Write, FileShare.None))
+                            using (var file = UserFiles.Run(delegate
+                            {
+                                return new FileStream(stagedPath, FileMode.CreateNew, FileAccess.Write, FileShare.None);
+                            }))
                             using (var sha = SHA256.Create())
                             {
                                 var buffer = new byte[81920];
@@ -394,14 +399,81 @@ namespace Prism
         {
             try
             {
-                if (!string.IsNullOrEmpty(stagedPath) && File.Exists(stagedPath)) File.Delete(stagedPath);
-                string dir = string.IsNullOrEmpty(stagedPath) ? null : Path.GetDirectoryName(stagedPath);
-                if (!string.IsNullOrEmpty(dir)
-                    && Path.GetFileName(dir).StartsWith("Lumos-update-", StringComparison.OrdinalIgnoreCase)
-                    && Directory.Exists(dir))
-                    Directory.Delete(dir, false);
+                UserFiles.Run(delegate
+                {
+                    if (!string.IsNullOrEmpty(stagedPath) && File.Exists(stagedPath)) File.Delete(stagedPath);
+                    string dir = string.IsNullOrEmpty(stagedPath) ? null : Path.GetDirectoryName(stagedPath);
+                    if (!string.IsNullOrEmpty(dir)
+                        && Path.GetFileName(dir).StartsWith("Lumos-update-", StringComparison.OrdinalIgnoreCase)
+                        && Directory.Exists(dir))
+                        Directory.Delete(dir, false);
+                });
             }
             catch { }
+        }
+
+        // Opens the untrusted staged file strictly under the de-elevated user token, copies it
+        // into <targetDir>\Lumos.exe.new, verifies SHA-256 on that protected copy, and cleans %TEMP%.
+        internal static string CopyStagedToProtected(string stagedExe, string targetExe, string expectedSha256, bool enforceAcl)
+        {
+            if (string.IsNullOrEmpty(stagedExe)) throw new ArgumentException("Missing staged update path.", "stagedExe");
+            if (string.IsNullOrEmpty(targetExe)) throw new ArgumentException("Missing target path.", "targetExe");
+            string cleanHash = expectedSha256 == null ? null : expectedSha256.Trim().ToLowerInvariant();
+            if (cleanHash == null || !Sha256Hex.IsMatch(cleanHash))
+                throw new ArgumentException("Invalid SHA-256 digest.", "expectedSha256");
+
+            string targetDir = Path.GetDirectoryName(targetExe);
+            string tmpPath = targetExe + ".new";
+            bool keepTmp = false;
+            try
+            {
+                if (!Directory.Exists(targetDir))
+                    throw new DirectoryNotFoundException("Install folder does not exist: " + targetDir);
+                if (SecureInstall.HasReparsePoint(targetDir))
+                    throw new IOException("Refusing linked install folder: " + targetDir);
+                if (File.Exists(tmpPath) && SecureInstall.HasReparsePoint(tmpPath))
+                    throw new IOException("Refusing linked staging file: " + tmpPath);
+
+                using (var inStream = UserFiles.Run(delegate
+                {
+                    if (!File.Exists(stagedExe))
+                        throw new FileNotFoundException("Downloaded update file is missing.", stagedExe);
+                    if (SecureInstall.HasReparsePoint(stagedExe))
+                        throw new IOException("Refusing linked staged update file.");
+                    return new FileStream(stagedExe, FileMode.Open, FileAccess.Read, FileShare.Read);
+                }))
+                using (var outStream = new FileStream(tmpPath, FileMode.Create, FileAccess.Write, FileShare.None))
+                {
+                    var buffer = new byte[81920];
+                    long copied = 0;
+                    int read;
+                    while ((read = inStream.Read(buffer, 0, buffer.Length)) > 0)
+                    {
+                        copied += read;
+                        if (copied > MaxAssetBytes)
+                            throw new InvalidDataException("Update file exceeds the safety size limit.");
+                        outStream.Write(buffer, 0, read);
+                    }
+                    if (copied <= 0)
+                        throw new InvalidDataException("Downloaded update file is empty.");
+                }
+
+                string actualHash = SecureInstall.ComputeSha256(tmpPath);
+                if (!HashesEqual(actualHash, cleanHash))
+                    throw new InvalidDataException("Copied update file failed SHA-256 verification.");
+
+                if (enforceAcl) SecureInstall.ApplyAndVerifyAcl(tmpPath, false);
+                keepTmp = true;
+                return tmpPath;
+            }
+            finally
+            {
+                if (!keepTmp)
+                {
+                    try { if (File.Exists(tmpPath)) File.Delete(tmpPath); } catch { }
+                }
+                CleanupStage(stagedExe);
+            }
         }
 
         internal static string PowerShellPath()
@@ -498,19 +570,18 @@ namespace Prism
         }
 
         // Builds a single-line PowerShell script with zero double quotes and zero newlines.
-        // Never writes a script file to disk and never uses -EncodedCommand.
+        // Never writes a script file to disk, never uses -EncodedCommand, and never touches %TEMP%.
         // Always replaces and launches only $target (Program Files\Lumos\Lumos.exe in production).
-        internal static string BuildInstallerScript(string targetExe, string stagedExe, string expectedSha256,
+        internal static string BuildInstallerScript(string targetExe, string expectedSha256,
             string version, string releasePageUrl, int oldPid, string[] launchArgs)
         {
-            return BuildInstallerScript(targetExe, stagedExe, expectedSha256, version, releasePageUrl, oldPid, launchArgs, true);
+            return BuildInstallerScript(targetExe, expectedSha256, version, releasePageUrl, oldPid, launchArgs, true);
         }
 
-        internal static string BuildInstallerScript(string targetExe, string stagedExe, string expectedSha256,
+        internal static string BuildInstallerScript(string targetExe, string expectedSha256,
             string version, string releasePageUrl, int oldPid, string[] launchArgs, bool verifyProtectedAcl)
         {
             if (string.IsNullOrEmpty(targetExe)) throw new ArgumentException("Missing target path.", "targetExe");
-            if (string.IsNullOrEmpty(stagedExe)) throw new ArgumentException("Missing staged update path.", "stagedExe");
             string cleanHash = expectedSha256 == null ? null : expectedSha256.Trim().ToLowerInvariant();
             if (cleanHash == null || !Sha256Hex.IsMatch(cleanHash))
                 throw new ArgumentException("Invalid SHA-256 digest.", "expectedSha256");
@@ -529,7 +600,6 @@ namespace Prism
             sb.Append("$ErrorActionPreference='Stop'; ");
             sb.Append("try{$host.UI.RawUI.WindowTitle='Lumos Update'}catch{}; ");
             sb.Append("$target=").Append(PsQuote(targetExe)).Append("; ");
-            sb.Append("$staged=").Append(PsQuote(stagedExe)).Append("; ");
             sb.Append("$expected=").Append(PsQuote(cleanHash)).Append("; ");
             sb.Append("$version=").Append(PsQuote(version ?? "")).Append("; ");
             sb.Append("$url=").Append(PsQuote(safeUrl)).Append("; ");
@@ -579,15 +649,10 @@ namespace Prism
             sb.Append("if($verifyAcl){Assert-ProtectedAcl $dir $true}; ");
             sb.Append("if($hadInstalled -and $verifyAcl){Assert-ProtectedAcl $target $false}; ");
             sb.Append("$targetSafe=$true; ");
-            sb.Append("if(-not (Test-Path -LiteralPath $staged -PathType Leaf)){throw 'Downloaded update file is missing.'}; ");
-            sb.Append("Assert-NotLink $staged; ");
-            sb.Append("Write-Host 'Copying update into protected folder...'; ");
-            sb.Append("if(Test-Path -LiteralPath $tmp){Remove-Item -LiteralPath $tmp -Force}; ");
-            sb.Append("Copy-Item -LiteralPath $staged -Destination $tmp -Force; ");
-            sb.Append("Assert-NotLink $tmp; ");
-            sb.Append("Write-Host 'Verifying download integrity (SHA-256)...'; ");
+            sb.Append("if(-not (Test-Path -LiteralPath $tmp -PathType Leaf)){throw 'Staged update file in protected folder is missing.'}; ");
+            sb.Append("Write-Host 'Verifying update integrity (SHA-256)...'; ");
             sb.Append("$tmpHash=(Get-FileHash -LiteralPath $tmp -Algorithm SHA256).Hash.ToLowerInvariant(); ");
-            sb.Append("if($tmpHash -ne $expected){throw 'Copied update file failed SHA-256 verification.'}; ");
+            sb.Append("if($tmpHash -ne $expected){throw 'Staged update file failed SHA-256 verification.'}; ");
             sb.Append("Write-Host 'Backing up previous version...'; ");
             sb.Append("if(Test-Path -LiteralPath $bak){Remove-Item -LiteralPath $bak -Force}; ");
             sb.Append("for($i=0;$i -lt 10;$i++){try{if($hadInstalled -and (Test-Path -LiteralPath $target)){Move-Item -LiteralPath $target -Destination $bak -Force; $movedOld=$true}; break}catch{if($i -eq 9){throw}; Start-Sleep -Milliseconds 500}}; ");
@@ -616,10 +681,7 @@ namespace Prism
             sb.Append("Write-Host 'Press Enter to close this window.'; ");
             sb.Append("try{$null=Read-Host}catch{}");
             sb.Append("}finally{");
-            sb.Append("if(Test-Path -LiteralPath $tmp){Remove-Item -LiteralPath $tmp -Force -ErrorAction SilentlyContinue}; ");
-            sb.Append("if(Test-Path -LiteralPath $staged){Remove-Item -LiteralPath $staged -Force -ErrorAction SilentlyContinue}; ");
-            sb.Append("$stageDir=Split-Path -Parent $staged; ");
-            sb.Append("if((Split-Path -Leaf $stageDir) -like 'Lumos-update-*'){Remove-Item -LiteralPath $stageDir -Force -ErrorAction SilentlyContinue}");
+            sb.Append("if(Test-Path -LiteralPath $tmp){Remove-Item -LiteralPath $tmp -Force -ErrorAction SilentlyContinue}");
             sb.Append("}; ");
             sb.Append("if($failed){exit 1}");
             return sb.ToString();
@@ -631,6 +693,8 @@ namespace Prism
         }
 
         // Always targets <ProgramFiles>\Lumos\Lumos.exe, never the running portable path.
+        // Copies the staged file from %TEMP% (opened under UserFiles.Run) into Program Files\Lumos,
+        // verifies SHA-256 there, cleans %TEMP%, and launches PowerShell with zero %TEMP% access.
         public static ProcessStartInfo BuildInstallerStartInfo(string stagedExe, ReleaseInfo info,
             int oldPid, string[] launchArgs)
         {
@@ -638,7 +702,10 @@ namespace Prism
                 throw new InvalidOperationException("Self-update is disabled in test builds.");
             string problem;
             if (!CanUpgradeTarget(info, SecureInstall.InstalledExePath, out problem))
+            {
+                CleanupStage(stagedExe);
                 throw new InvalidOperationException(problem);
+            }
 
             string protectedDir = SecureInstall.InstalledDir;
             string protectedExe = SecureInstall.InstalledExePath;
@@ -647,12 +714,16 @@ namespace Prism
             if (File.Exists(protectedExe))
             {
                 if (SecureInstall.HasReparsePoint(protectedExe))
+                {
+                    CleanupStage(stagedExe);
                     throw new IOException("Refusing to overwrite a linked executable: " + protectedExe);
+                }
                 // Repair owner/DACL on an existing installed copy (e.g. inherited perms after a previous update).
                 SecureInstall.ApplyAndVerifyAcl(protectedExe, false);
             }
 
-            string script = BuildInstallerScript(protectedExe, stagedExe, info.Sha256, info.Tag, info.PageUrl, oldPid, launchArgs, true);
+            CopyStagedToProtected(stagedExe, protectedExe, info.Sha256, true);
+            string script = BuildInstallerScript(protectedExe, info.Sha256, info.Tag, info.PageUrl, oldPid, launchArgs, true);
             var psi = new ProcessStartInfo(PowerShellPath(), BuildInstallerArguments(script))
             {
                 UseShellExecute = false,

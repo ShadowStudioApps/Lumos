@@ -8,6 +8,8 @@ static class DetectCheck
 {
     static void Main()
     {
+        PawnSmbus.Report = Console.WriteLine;
+        NvI2c.Report = Console.WriteLine;
         var problems = new List<string>();
         var entries = DeviceDatabase.Load(problems);
         var drivers = DriverRegistry.Load(problems);

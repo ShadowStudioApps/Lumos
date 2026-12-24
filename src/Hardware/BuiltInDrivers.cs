@@ -254,10 +254,22 @@ namespace Prism
         {
             var smbus = entry.MatchSection("smbus");
             if (smbus == null || !context.IsAdmin || !PawnSmbus.IsInstalled()) yield break;
-            string module = Path.Combine(context.BaseDir, "SmbusPIIX4.bin");
-            if (!File.Exists(module)) module = Path.Combine(context.BaseDir, @"..\modules\SmbusPIIX4.bin");
-            if (!File.Exists(module)) module = Embedded.PathFor("SmbusPIIX4.bin") ?? module; // built-in copy
-            RamFury ram = RamFury.Open(module);
+            byte[] moduleBytes = null;
+            string beside = Path.Combine(context.BaseDir, "SmbusPIIX4.bin");
+            string devModule = Path.Combine(context.BaseDir, @"..\modules\SmbusPIIX4.bin");
+            try
+            {
+                moduleBytes = UserFiles.Run(delegate
+                {
+                    if (File.Exists(beside)) return File.ReadAllBytes(beside);
+                    if (File.Exists(devModule)) return File.ReadAllBytes(devModule);
+                    return null;
+                });
+            }
+            catch { moduleBytes = null; }
+            if (moduleBytes == null) moduleBytes = Embedded.Read("SmbusPIIX4.bin");
+            if (moduleBytes == null || moduleBytes.Length == 0) yield break;
+            RamFury ram = RamFury.Open(moduleBytes);
             if (ram != null) yield return new Device(entry, entry.Id, ram);
         }
 
